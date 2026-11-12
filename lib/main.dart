@@ -31,6 +31,7 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
   static const storage = FlutterSecureStorage();
   final address = TextEditingController();
   final password = TextEditingController();
+  final internalAddress = TextEditingController();
   bool busy = false;
   bool restoring = true;
   String? error;
@@ -43,36 +44,60 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
         final data = jsonDecode(raw) as Map<String, dynamic>;
         address.text = data['server'] as String;
         password.text = data['token'] as String;
+        internalAddress.text = await storage.read(key: 'metapim.internalServer') ?? '';
         final server = ServerAddress.parse(address.text);
         final token = password.text;
+        final internal = internalAddress.text.trim().isEmpty ? null : ServerAddress.parse(internalAddress.text);
+        await selectReachableServer(server, internal, token);
         if (mounted) {
           await Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => ServerScreen(server: server, token: token)));
+            builder: (_) => ServerScreen(server: server, token: token, internalAddress: internal)));
+
           password.clear();
         }
       }
     } catch (_) { error = '无法读取已保存连接，请重新登录'; }
     if (mounted) setState(() => restoring = false);
   }
+  Future<ServerAddress> selectReachableServer(ServerAddress publicServer, ServerAddress? internalServer, String token) async {
+    if (internalServer != null) {
+      final internalClient = MetapiClient(server: internalServer, token: token);
+      try {
+        await internalClient.validate().timeout(const Duration(seconds: 5));
+        return internalServer;
+      } catch (_) { } finally { internalClient.close(); }
+    }
+    final publicClient = MetapiClient(server: publicServer, token: token);
+    try {
+      await publicClient.validate().timeout(const Duration(seconds: 15));
+      return publicServer;
+    } finally { publicClient.close(); }
+  }
   Future<void> connect() async {
     setState(() { busy = true; error = null; });
     MetapiClient? client;
     try {
       final server = ServerAddress.parse(address.text);
+      final internal = internalAddress.text.trim().isEmpty ? null : ServerAddress.parse(internalAddress.text);
       final token = password.text.trim();
       if (token.isEmpty) throw const FormatException('请输入管理员 Token');
-      client = MetapiClient(server: server, token: token);
+      final selectedServer = await selectReachableServer(server, internal, token);
+      client = MetapiClient(server: selectedServer, token: token);
       await client.validate().timeout(const Duration(seconds: 30));
       await storage.write(key: 'metapim.session', value: jsonEncode({'server': server.toString(), 'token': token}));
+      await storage.write(key: 'metapim.internalServer', value: internalAddress.text.trim());
       if (!mounted) return;
       password.clear();
-      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ServerScreen(server: server, token: token)));
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ServerScreen(
+        server: server, token: token, internalAddress: internalAddress.text.trim().isEmpty
+            ? null : ServerAddress.parse(internalAddress.text),
+      )));
     } catch (e) {
       if (mounted) setState(() => error = e is TimeoutException ? '连接超时，请检查服务器地址和网络' : e.toString());
     } finally { client?.close(); if (mounted) setState(() => busy = false); }
   }
   @override
-  void dispose() { address.dispose(); password.dispose(); super.dispose(); }
+  void dispose() { address.dispose(); password.dispose(); internalAddress.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('连接 MetapiM')),
@@ -82,6 +107,8 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
       const SizedBox(height: 24),
       TextField(controller: address, keyboardType: TextInputType.url, autocorrect: false, textCapitalization: TextCapitalization.none, decoration: const InputDecoration(labelText: '服务器地址', hintText: 'https://metapi.example.com', border: OutlineInputBorder())),
       const SizedBox(height: 16),
+      TextField(controller: internalAddress, keyboardType: TextInputType.url, autocorrect: false, textCapitalization: TextCapitalization.none, decoration: const InputDecoration(labelText: '内网地址（可选）', hintText: 'http://192.168.1.10:3000', border: OutlineInputBorder())),
+      const SizedBox(height: 16),
       TextField(controller: password, obscureText: true, autocorrect: false, enableSuggestions: false, decoration: const InputDecoration(labelText: '管理员密码 / Token', border: OutlineInputBorder()), onSubmitted: (_) { if (!busy) unawaited(connect()); }),
       const SizedBox(height: 12), if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
       const SizedBox(height: 12), FilledButton(onPressed: busy ? null : connect, child: Text(busy ? '连接中…' : '连接')),
@@ -90,9 +117,10 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
 }
 
 class ServerScreen extends StatefulWidget {
-  const ServerScreen({super.key, required this.server, required this.token});
+  const ServerScreen({super.key, required this.server, required this.token, this.internalAddress});
   final ServerAddress server;
   final String token;
+  final ServerAddress? internalAddress;
   @override
   State<ServerScreen> createState() => _ServerScreenState();
 }
@@ -105,21 +133,76 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
   String? error;
   DateTime lastForeground = DateTime.fromMillisecondsSinceEpoch(0);
   bool sessionInjected = false;
+  late ServerAddress activeServer;
+  ServerAddress? internalServer;
+  bool selectingServer = false; 
+
+  Future<void> selectEnvironment({bool forceReload = false}) async {
+    if (selectingServer || loggingOut) return;
+    selectingServer = true;
+    try {
+      ServerAddress selected = widget.server;
+      final internal = internalServer;
+      if (internal != null) {
+        final probe = MetapiClient(server: internal, token: widget.token);
+        try {
+          await probe.validate().timeout(const Duration(seconds: 4));
+          selected = internal;
+        } catch (_) {
+          // A failed authenticated LAN probe falls back only to the configured public URL.
+        } finally { probe.close(); }
+      }
+      if (!mounted || loggingOut) return;
+      final changed = selected.toString() != activeServer.toString();
+      if (changed) {
+        activeServer = selected;
+        sessionInjected = false;
+      }
+      if (changed || forceReload) await open();
+      await refreshWidget();
+    } finally { selectingServer = false; }
+  }
+
+  Future<void> editInternalAddress() async {
+    final field = TextEditingController(text: internalServer?.toString() ?? '');
+    final raw = await showDialog<String>(context: context, builder: (dialogContext) => AlertDialog(
+      title: const Text('内网地址'),
+      content: TextField(controller: field, keyboardType: TextInputType.url,
+        autocorrect: false, decoration: const InputDecoration(
+          hintText: 'http://192.168.1.10:3000', helperText: '与外网指向同一服务；留空禁用')),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('取消')),
+        TextButton(onPressed: () => Navigator.of(dialogContext).pop(field.text.trim()), child: const Text('保存')),
+      ],
+    ));
+    // The dialog field may remain mounted during the route's exit animation.
+    if (raw == null || !mounted) return;
+    try {
+      final parsed = raw.isEmpty ? null : ServerAddress.parse(raw);
+      await _ConnectionScreenState.storage.write(key: 'metapim.internalServer', value: raw);
+      internalServer = parsed;
+      await selectEnvironment();
+    } catch (_) {
+      if (mounted) setState(() => error = '内网地址无效，请输入完整 HTTP(S) 地址');
+    }
+  }
   @override
   void initState() {
     super.initState(); WidgetsBinding.instance.addObserver(this);
+    activeServer = widget.internalAddress ?? widget.server;
+    internalServer = widget.internalAddress;
     controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..enableZoom(false)
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..enableZoom(false)
       ..setNavigationDelegate(NavigationDelegate(
         onNavigationRequest: (request) {
           final target = Uri.tryParse(request.url);
-          return target != null && widget.server.contains(target) ? NavigationDecision.navigate : NavigationDecision.prevent;
+          return target != null && activeServer.contains(target) ? NavigationDecision.navigate : NavigationDecision.prevent;
         },
         onPageStarted: (_) { if (mounted) setState(() { loading = true; error = null; }); },
         onPageFinished: (url) async {
           final target = Uri.tryParse(url);
-          if (target != null && widget.server.contains(target)) {
+          if (target != null && activeServer.contains(target)) {
             _preventZoom = false;
             await _lockPageScale();
             if (!sessionInjected) {
@@ -143,14 +226,13 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
         },
         onWebResourceError: (e) { if (mounted && e.isForMainFrame == true) setState(() { error = '网页加载失败，请检查网络后重试'; loading = false; }); },
       ));
-    unawaited(open());
-    unawaited(refreshWidget());
+    unawaited(selectEnvironment(forceReload: true));
   }
   Future<void> open() async {
     // Load only the configured origin. Once its page finishes, the guarded
     // bootstrap above installs the existing web session and reloads once.
     try {
-      await controller.loadRequest(widget.server.uri, headers: {'Authorization': 'Bearer ${widget.token}', 'Cache-Control': 'no-cache'});
+      await controller.loadRequest(activeServer.uri, headers: {'Authorization': 'Bearer ${widget.token}', 'Cache-Control': 'no-cache'});
     } catch (_) { if (mounted) setState(() { error = '无法打开网页'; loading = false; }); }
   }
   Future<void> configureSharedGroup() async {
@@ -161,11 +243,11 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
   Future<void> refreshWidget() async {
     if (refreshing || loggingOut) return;
     refreshing = true;
-    final client = MetapiClient(server: widget.server, token: widget.token);
+    final client = MetapiClient(server: activeServer, token: widget.token);
     try {
       await configureSharedGroup();
       await const MethodChannel('metapim/shared-group').invokeMethod<void>('saveSession', {
-        'server': widget.server.toString(), 'token': widget.token,
+        'server': activeServer.toString(), 'token': widget.token,
       });
       final snapshot = await client.loadWidgetSnapshot().timeout(const Duration(seconds: 30));
       if (loggingOut || !mounted) return;
@@ -214,8 +296,7 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
       lastForeground = DateTime.now();
       _preventZoom = false;
       unawaited(_lockPageScale());
-      unawaited(controller.reload());
-      unawaited(refreshWidget());
+      unawaited(selectEnvironment(forceReload: true));
     }
   }
   @override
@@ -232,9 +313,12 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
         tooltip: '操作',
         icon: const Icon(Icons.settings_outlined, size: 22),
         onSelected: (action) async {
+          if (action == 'internal') {
+            await editInternalAddress();
+            return;
+          }
           if (action == 'refresh') {
-            unawaited(controller.reload());
-            unawaited(refreshWidget());
+            await selectEnvironment(forceReload: true);
             return;
           }
           if (action != 'logout') return;
@@ -257,6 +341,7 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
           }
         },
         itemBuilder: (_) => const [
+          PopupMenuItem(value: 'internal', child: Text('内网地址')),
           PopupMenuItem(value: 'refresh', child: Text('刷新')),
           PopupMenuItem(value: 'logout', child: Text('登出')),
         ],
