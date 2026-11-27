@@ -58,17 +58,29 @@ struct Snapshot: Codable {
             }
             let count = requests.reduce(0, +)
             let cacheDenominator = inputs.reduce(0, +)
-            let distribution = keys.map { Distribution(name: $0.key, count: $0.value) }.sorted {
-                $0.count == $1.count ? $0.name < $1.name : $0.count > $1.count
+            var distribution: [Distribution] = []
+            for (name, count) in keys {
+                distribution.append(Distribution(name: name, count: count))
             }
-            return Period(requests: count, failures: completeStatus ? failures.reduce(0, +) : nil,
-                          cacheRate: cacheDenominator > 0 ? cache.reduce(0, +) / cacheDenominator : nil,
-                          averageLatency: latency.isEmpty ? nil : latency.reduce(0, +) / Double(latency.count),
-                          input: allInputs.isEmpty && count > 0 ? nil : allInputs.reduce(0, +),
-                          output: outputs.isEmpty && count > 0 ? nil : outputs.reduce(0, +),
-                          distribution: Array(distribution.prefix(3)), requestSeries: requests,
-                          failureSeries: completeStatus ? failures : nil,
-                          cacheSeries: inputs.indices.map { inputs[$0] > 0 ? cache[$0] / inputs[$0] : nil })
+            distribution.sort { lhs, rhs in
+                if lhs.count == rhs.count { return lhs.name < rhs.name }
+                return lhs.count > rhs.count
+            }
+            let topKeys: [Distribution] = Array(distribution.prefix(3))
+            let failedCount: Int? = completeStatus ? failures.reduce(0, +) : nil
+            let failureSeries: [Int]? = completeStatus ? failures : nil
+            let cacheRate: Double? = cacheDenominator > 0 ? cache.reduce(0, +) / cacheDenominator : nil
+            let averageLatency: Double? = latency.isEmpty ? nil : latency.reduce(0, +) / Double(latency.count)
+            let inputTotal: Double? = allInputs.isEmpty && count > 0 ? nil : allInputs.reduce(0, +)
+            let outputTotal: Double? = outputs.isEmpty && count > 0 ? nil : outputs.reduce(0, +)
+            let cacheSeries: [Double?] = inputs.indices.map { index -> Double? in
+                guard inputs[index] > 0 else { return nil }
+                return cache[index] / inputs[index]
+            }
+            return Period(requests: count, failures: failedCount, cacheRate: cacheRate,
+                          averageLatency: averageLatency, input: inputTotal, output: outputTotal,
+                          distribution: topKeys, requestSeries: requests,
+                          failureSeries: failureSeries, cacheSeries: cacheSeries)
         }
     }
 
