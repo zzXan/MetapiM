@@ -131,11 +131,11 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
   bool refreshing = false;
   bool loggingOut = false;
   String? error;
-  DateTime lastForeground = DateTime.fromMillisecondsSinceEpoch(0);
+
   bool sessionInjected = false;
   late ServerAddress activeServer;
   ServerAddress? internalServer;
-  bool selectingServer = false; 
+  bool selectingServer = false;
 
   Future<void> selectEnvironment({bool forceReload = false}) async {
     if (selectingServer || loggingOut) return;
@@ -158,9 +158,20 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
         activeServer = selected;
         sessionInjected = false;
       }
-      if (changed || forceReload) await open();
-      await refreshWidget();
+      if (changed || forceReload) {
+        final current = changed ? null : Uri.tryParse(await controller.currentUrl() ?? '');
+        if (!mounted || loggingOut) return;
+        if (current != null && activeServer.contains(current)) {
+          sessionInjected = false;
+          await controller.reload();
+        } else {
+          await open();
+        }
+      }
+    } on PlatformException {
+      if (mounted && !loggingOut) setState(() { error = '无法刷新网页，请检查网络后重试'; loading = false; });
     } finally { selectingServer = false; }
+    if (mounted && !loggingOut) unawaited(refreshWidget());
   }
 
   Future<void> editInternalAddress() async {
@@ -188,12 +199,20 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
   }
   @override
   void initState() {
-    super.initState(); WidgetsBinding.instance.addObserver(this);
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
     activeServer = widget.internalAddress ?? widget.server;
     internalServer = widget.internalAddress;
     controller = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
         ..enableZoom(false)
+      ..addJavaScriptChannel('MetapiMPullRefresh', onMessageReceived: (message) async {
+        if (message.message != 'refresh' || !mounted || loading || loggingOut || selectingServer) return;
+        final current = Uri.tryParse(await controller.currentUrl() ?? '');
+        if (mounted && current != null && activeServer.contains(current)) {
+          await selectEnvironment(forceReload: true);
+        }
+      })
       ..setNavigationDelegate(NavigationDelegate(
         onNavigationRequest: (request) {
           final target = Uri.tryParse(request.url);
@@ -205,6 +224,11 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
           if (target != null && activeServer.contains(target)) {
             _preventZoom = false;
             await _lockPageScale();
+            try {
+              await controller.runJavaScript(await rootBundle.loadString('assets/webview/pull_to_refresh.js'));
+            } on PlatformException {
+              // This document may have been replaced while the script loaded.
+            }
             if (!sessionInjected) {
               sessionInjected = true;
               final token = jsonEncode(widget.token);
@@ -232,7 +256,7 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
     // Load only the configured origin. Once its page finishes, the guarded
     // bootstrap above installs the existing web session and reloads once.
     try {
-      await controller.loadRequest(activeServer.uri, headers: {'Authorization': 'Bearer ${widget.token}', 'Cache-Control': 'no-cache'});
+      await controller.loadRequest(activeServer.uri, headers: {'Cache-Control': 'no-cache'});
     } catch (_) { if (mounted) setState(() { error = '无法打开网页'; loading = false; }); }
   }
   Future<void> configureSharedGroup() async {
@@ -241,33 +265,49 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
     await HomeWidget.setAppGroupId(group);
   }
   Future<void> refreshWidget() async {
-    if (refreshing || loggingOut) return;
+    if (!mounted || refreshing || loggingOut) return;
+    final server = activeServer.toString();
     refreshing = true;
-    final client = MetapiClient(server: activeServer, token: widget.token);
+
     try {
       await configureSharedGroup();
       await const MethodChannel('metapim/shared-group').invokeMethod<void>('saveSession', {
-        'server': activeServer.toString(), 'token': widget.token,
+        'server': server, 'token': widget.token,
       });
-      final snapshot = await client.loadWidgetSnapshot().timeout(const Duration(seconds: 30));
-      if (loggingOut || !mounted) return;
-      final encoded = snapshot.encode();
-      await HomeWidget.saveWidgetData<String>('metapim.snapshot', encoded);
-      final stored = await HomeWidget.getWidgetData<String>('metapim.snapshot');
-      if (stored != encoded) throw StateError('共享缓存写入后校验失败');
-      await HomeWidget.updateWidget(iOSName: 'MetapiMWidget');
+      await const MethodChannel('metapim/shared-group').invokeMethod<void>('refreshSnapshot');
     } catch (e) {
       // Preserve the last successful snapshot and expose a safe error category.
-      final reason = e is MetapiAuthException ? '认证失败'
-          : e is FormatException ? '接口数据格式不兼容'
-          : e is TimeoutException ? '请求超时'
-          : e is HttpException ? e.message
+      final reason = e is PlatformException ? (e.message ?? '共享缓存不可用')
           : '网络或 App Group 共享缓存不可用（SideStore 重签后请检查共享权限）';
-      if (mounted) setState(() => error = 'Widget 刷新失败：$reason');
-    } finally { client.close(); refreshing = false; }
+      if (mounted && !loggingOut) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('小组件刷新失败：$reason')),
+        );
+      }
+    } finally {
+      refreshing = false;
+      if (mounted && !loggingOut && activeServer.toString() != server) {
+        unawaited(refreshWidget());
+      }
+    }
   }
 
   bool _preventZoom = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || loading || loggingOut) return;
+    // Restore viewport scale without navigating or fetching any data.
+    _preventZoom = false;
+    unawaited(_lockPageScale());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
   Future<void> _lockPageScale() async {
     if (_preventZoom) return;
     _preventZoom = true;
@@ -290,17 +330,7 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
       _preventZoom = false;
     }
   }
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && DateTime.now().difference(lastForeground).inSeconds >= 15) {
-      lastForeground = DateTime.now();
-      _preventZoom = false;
-      unawaited(_lockPageScale());
-      unawaited(selectEnvironment(forceReload: true));
-    }
-  }
-  @override
-  void dispose() { WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
@@ -317,10 +347,7 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
             await editInternalAddress();
             return;
           }
-          if (action == 'refresh') {
-            await selectEnvironment(forceReload: true);
-            return;
-          }
+
           if (action != 'logout') return;
           loggingOut = true;
           while (refreshing) {
@@ -342,14 +369,13 @@ class _ServerScreenState extends State<ServerScreen> with WidgetsBindingObserver
         },
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'internal', child: Text('内网地址')),
-          PopupMenuItem(value: 'refresh', child: Text('刷新')),
           PopupMenuItem(value: 'logout', child: Text('登出')),
         ],
       ),
     ),
     body: SafeArea(child: Column(children: [
       if (loading) const LinearProgressIndicator(),
-      if (error != null) MaterialBanner(content: Text(error!), actions: [TextButton(onPressed: open, child: const Text('重试'))]),
+      if (error != null) MaterialBanner(content: Text(error!), actions: [TextButton(onPressed: () => selectEnvironment(forceReload: true), child: const Text('重试'))]),
       Expanded(child: WebViewWidget(controller: controller)),
     ])),
     ),

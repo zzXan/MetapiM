@@ -19,6 +19,10 @@ runner_group = project.main_group.find_subpath('Runner', true)
 [['SharedGroup.swift', app, runner_group, 'Runner'],
  ['SharedGroupPlugin.swift', app, runner_group, 'Runner'],
  ['WidgetSession.swift', app, runner_group, 'Runner'],
+ ['WidgetNetwork.swift', app, runner_group, 'Runner'],
+ ['DashboardSnapshot.swift', app, runner_group, 'Runner'],
+ ['DashboardSnapshot.swift', widget, group, 'MetapiMWidget'],
+ ['DashboardView.swift', widget, group, 'MetapiMWidget'],
  ['WidgetSession.swift', widget, group, 'MetapiMWidget'],
  ['WidgetNetwork.swift', widget, group, 'MetapiMWidget'],
  ['SharedGroup.swift', widget, group, 'MetapiMWidget']].each do |name, target, source_group, directory|

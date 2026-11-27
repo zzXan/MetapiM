@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 // Prevent credentials being forwarded to another origin by HTTP redirects.
 final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -9,73 +12,92 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 enum WidgetNetwork {
-    static func fetch(_ credentials: WidgetSession) async throws -> Snapshot {
+    private struct Dashboard: Decodable { let totalBalance: Double }
+    private struct LogPage: Decodable { let total: Int; let items: [Snapshot.Log] }
+
+    static func fetch(_ credentials: WidgetSession, now: Date = .now) async throws -> Snapshot {
         guard let base = URL(string: credentials.server),
               ["https", "http"].contains(base.scheme ?? ""), base.host != nil,
-              base.user == nil, base.password == nil else { throw URLError(.badURL) }
+              base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else { throw URLError(.badURL) }
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 25
+        configuration.timeoutIntervalForResource = 20
         let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        func get(_ path: String, query: [URLQueryItem] = []) async throws -> Any {
-            var parts = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        let token = credentials.token
+        let deadline = ProcessInfo.processInfo.systemUptime + 20
+        @Sendable func get(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
+            try Task.checkCancellation()
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { throw URLError(.timedOut) }
+            guard var parts = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
             if !query.isEmpty { parts.queryItems = query }
             guard let url = parts.url else { throw URLError(.badURL) }
-            var request = URLRequest(url: url)
-            request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
+            var request = URLRequest(url: url, timeoutInterval: min(8, remaining))
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             let (data, response) = try await session.data(for: request)
             guard let response = response as? HTTPURLResponse,
                   (200..<300).contains(response.statusCode) else { throw URLError(.badServerResponse) }
-            return try JSONSerialization.jsonObject(with: data)
+            return data
         }
-        async let accountsResponse = get("api/accounts")
-        async let logsResponse = get("api/stats/proxy-logs", query: [
-            URLQueryItem(name: "view", value: "query"), URLQueryItem(name: "limit", value: "20"),
-            URLQueryItem(name: "offset", value: "0")])
-        let (a, l) = try await (accountsResponse, logsResponse)
-        let accountObject = a as? [String: Any]
-        let logObject = l as? [String: Any]
-        guard let accounts = (a as? [[String: Any]]) ?? (accountObject?["accounts"] as? [[String: Any]]),
-              let logs = (l as? [[String: Any]]) ?? ((logObject?["items"] ?? logObject?["logs"]) as? [[String: Any]]) else {
-            throw URLError(.cannotParseResponse)
+        let formatter = ISO8601DateFormatter()
+        let end = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970))
+        let start = end.addingTimeInterval(-3600)
+        let earlier = start.addingTimeInterval(-3600)
+        async let dashboard = get("api/stats/dashboard", query: [.init(name: "view", value: "summary")])
+
+        // Read a bounded number of pages. Never present a partial page as a total.
+        func period(_ from: Date, _ to: Date) async throws -> Snapshot.Period? {
+            var logs: [Snapshot.Log] = []
+            var ids = Set<Int>()
+            let pageSize = 100
+            let maxRows = 3_000
+            var expectedTotal: Int?
+            for offset in stride(from: 0, to: maxRows, by: pageSize) {
+                let response = try await get("api/stats/proxy-logs", query: [
+                    .init(name: "view", value: "query"), .init(name: "limit", value: String(pageSize)),
+                    .init(name: "offset", value: String(offset)), .init(name: "from", value: formatter.string(from: from)),
+                    .init(name: "to", value: formatter.string(from: to))])
+                let page = try JSONDecoder().decode(LogPage.self, from: response)
+                let total = page.total
+                let rows = page.items
+                guard total >= 0, rows.count <= pageSize else { throw URLError(.cannotParseResponse) }
+                if let expectedTotal, expectedTotal != total { return .countOnly(expectedTotal) }
+                expectedTotal = total
+                guard total <= maxRows else { return .countOnly(total) }
+                for log in rows where ids.insert(log.id).inserted { logs.append(log) }
+                if offset + rows.count >= total {
+                    guard logs.count == total, logs.allSatisfy({ $0.date.map { $0 >= from && $0 < to } ?? false }) else { return .countOnly(total) }
+                    return Snapshot.Period.make(logs, from: from)
+                }
+                if rows.count < pageSize { return .countOnly(total) }
+            }
+            return nil
         }
-        var balances: [String: (Int, Double)] = [:]
-        for row in accounts {
-            guard let site = row["site"] as? [String: Any],
-                  let name = site["name"] as? String, !name.isEmpty else { continue }
-            let previous = balances[name]
-            let id = (row["id"] as? NSNumber)?.intValue ?? 0
-            let previousID: Int = previous?.0 ?? id
-            let previousBalance: Double = previous?.1 ?? 0.0
-            let rowBalance: Double = (row["balance"] as? NSNumber)?.doubleValue ?? 0.0
-            balances[name] = (min(previousID, id), previousBalance + rowBalance)
+        let current = try await period(start, end)
+        let previous = try? await period(earlier, start)
+        let balance = try JSONDecoder().decode(Dashboard.self, from: await dashboard).totalBalance
+        return Snapshot(generatedAt: formatter.string(from: end), walletBalance: balance,
+                        current: current, previous: previous,
+                        historyLimited: current?.requestSeries.isEmpty ?? true, walletHistory: nil)
+    }
+
+    @MainActor static func refresh(group: String) async throws {
+        guard let credentials = WidgetSession.read(group: group) else { throw URLError(.userAuthenticationRequired) }
+        let snapshot = try await fetch(credentials)
+        guard let current = WidgetSession.read(group: group), current.server == credentials.server,
+              current.token == credentials.token, let defaults = UserDefaults(suiteName: group) else { return }
+        let cached = defaults.string(forKey: "metapim.snapshot").flatMap {
+            try? JSONDecoder().decode(Snapshot.self, from: Data($0.utf8))
         }
-        var ranked: [Snapshot.Balance] = []
-        for (name, value) in balances {
-            let balance = Snapshot.Balance(id: value.0, name: name, balance: value.1)
-            ranked.append(balance)
+        if let cached, cached.generatedAt > snapshot.generatedAt { return }
+        let history = snapshot.walletBalance.map {
+            Snapshot.updatedBalanceHistory(cached?.walletHistory, point: .init(at: snapshot.generatedAt, balance: $0))
         }
-        ranked.sort { (left: Snapshot.Balance, right: Snapshot.Balance) -> Bool in
-            if left.balance != right.balance { return left.balance > right.balance }
-            return left.name.lowercased() < right.name.lowercased()
-        }
-        // The API orders createdAt descending, then id descending.
-        let calls = logs.map { row -> Snapshot.Call in
-            let prompt = (row["promptTokens"] as? NSNumber)?.intValue ?? 0
-            let read = (row["cacheReadTokens"] as? NSNumber)?.intValue
-            let creation = (row["cacheCreationTokens"] as? NSNumber)?.intValue ?? 0
-            let cache = (read ?? 0) + creation
-            let input = cache > prompt ? prompt + cache : prompt
-            let site = row["siteName"] as? String ?? ""
-            let model = row["modelRequested"] as? String ?? ""
-            return Snapshot.Call(id: (row["id"] as? NSNumber)?.intValue ?? 0,
-                vendor: !site.isEmpty ? site : (!model.isEmpty ? model : "未知供应商"),
-                inputTokens: input, outputTokens: (row["completionTokens"] as? NSNumber)?.intValue ?? 0,
-                cacheHitRate: read.flatMap { input > 0 ? min(1, max(0, Double($0) / Double(input))) : nil },
-                estimatedCost: (row["estimatedCost"] as? NSNumber)?.doubleValue)
-        }
-        return Snapshot(generatedAt: ISO8601DateFormatter().string(from: Date()), balances: ranked, recentCalls: calls)
+        let saved = Snapshot(generatedAt: snapshot.generatedAt, walletBalance: snapshot.walletBalance,
+                             current: snapshot.current, previous: snapshot.previous,
+                             historyLimited: snapshot.historyLimited, walletHistory: history)
+        let data = try JSONEncoder().encode(saved)
+        defaults.set(String(decoding: data, as: UTF8.self), forKey: "metapim.snapshot")
     }
 }

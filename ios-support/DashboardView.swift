@@ -1,0 +1,248 @@
+import SwiftUI
+import WidgetKit
+
+struct Summary: View {
+    let entry: Entry
+    init(entry: Entry) { self.entry = entry }
+
+    @Environment(\.widgetFamily) private var family
+    private let ink = Color(rgb: 0x151723)
+    private let muted = Color(rgb: 0x646976)
+    private let blue = Color(rgb: 0x2869ed)
+    private let green = Color(rgb: 0x159353)
+    private let red = Color(rgb: 0xdb475b)
+    private let purple = Color(rgb: 0x8955de)
+    private var current: Snapshot.Period? { entry.snapshot?.current }
+    private var previous: Snapshot.Period? { entry.snapshot?.previous }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let compact = family == .systemMedium
+            let width: CGFloat = 360
+            let height: CGFloat = compact ? 174 : 360
+            let scale = min(geometry.size.width / width, geometry.size.height / height)
+            VStack(spacing: 5) {
+                header
+                HStack(spacing: 4) {
+                    tile("总请求数", number(current.map { Double($0.requests) }), "iphone", blue, 0xf2f7ff,
+                         delta(current.map { Double($0.requests) }, previous.map { Double($0.requests) }), current?.requestSeries.map { Optional(Double($0)) } ?? [])
+                    tile("缓存命中率", percent(current?.cacheRate), "cylinder.split.1x2.fill", green, 0xf2f8f5,
+                         rateDelta(current?.cacheRate, previous?.cacheRate), current?.cacheSeries ?? [])
+                    tile("失败请求数", number(current?.failures.map { Double($0) }), "exclamationmark.circle.fill", red, 0xfdf3f6,
+                         delta(current?.failures.map { Double($0) }, previous?.failures.map { Double($0) }), current?.failureSeries?.map { Optional(Double($0)) } ?? [])
+                    tile("钱包余额", entry.snapshot?.walletBalance.map { String(format: "$%.2f", $0) } ?? "—", "dollarsign", purple, 0xf8f4ff,
+                         delta(entry.snapshot?.walletBalance, entry.snapshot?.walletHistory?.dropLast().last?.balance),
+                         entry.snapshot?.walletHistory?.map { Optional($0.balance) } ?? [])
+                }.frame(height: compact ? 37 : 57)
+                HStack(spacing: 5) {
+                    chartPanel.frame(width: 193)
+                    distributionPanel.frame(maxWidth: .infinity)
+                }.frame(height: compact ? 63 : 166)
+                footer.frame(height: compact ? 28 : 57)
+                if !compact, let note = entry.issue ?? (entry.snapshot?.historyLimited == true ? "日志未完整读取，调用统计暂不可用" : nil) {
+                    Text(note).font(.system(size: 9)).foregroundStyle(muted).lineLimit(2)
+                }
+                if !compact { Spacer(minLength: 0) }
+            }
+            .padding(.horizontal, 7).padding(.vertical, compact ? 3 : 12)
+            .frame(width: width, height: height, alignment: .top)
+            .scaleEffect(scale)
+            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+        }
+        .foregroundStyle(ink)
+        .containerBackground(Color(rgb: 0xfcfcfd), for: .widget)
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Text("M").font(.system(size: 18, weight: .black, design: .rounded)).italic()
+                .foregroundStyle(LinearGradient(colors: [Color(rgb: 0x4ba1ff), blue], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 24, height: 24)
+                .background(Color(rgb: 0xe6efff), in: RoundedRectangle(cornerRadius: 5))
+            Text("MetapiM").font(.system(size: 17, weight: .bold))
+            Spacer()
+            Button(intent: RefreshMetapiWidgetIntent()) {
+                Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold))
+                    .frame(width: 32, height: 24).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("刷新小组件")
+        }
+    }
+
+    private func tile(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ fill: UInt32,
+                      _ change: String, _ series: [Double?]) -> some View {
+        HStack(spacing: 3) {
+            badge(icon, tint, 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 8, weight: .medium)).foregroundStyle(muted)
+                Text(value).font(.system(size: 12, weight: .bold)).monospacedDigit().minimumScaleFactor(0.55)
+                trendText(change)
+            }.lineLimit(1).layoutPriority(1)
+            if series.compactMap({ $0 }).count > 1 {
+                Spacer(minLength: 0)
+                graph(series, tint, grid: false).frame(width: 15, height: 14)
+                    .accessibilityHidden(true)
+            }
+        }.padding(.horizontal, 4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(LinearGradient(colors: [Color(rgb: fill), tint.opacity(0.09)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private var chartPanel: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                heading("最近调用情况", "chart.bar.fill")
+                Spacer(minLength: 0)
+                Text("最近 1 小时").font(.system(size: 7)).foregroundStyle(muted)
+            }
+            if let current, !current.requestSeries.isEmpty {
+                let step = max(1, Int(ceil(Double(current.requestSeries.max() ?? 0) / 3)))
+                HStack(spacing: 3) {
+                    VStack { ForEach([3, 2, 1, 0], id: \.self) { tick in
+                        Text("\(tick * step)").font(.system(size: 6)).foregroundStyle(muted)
+                        if tick > 0 { Spacer(minLength: 0) }
+                    } }.frame(width: 16, alignment: .trailing)
+                    graph(current.requestSeries.map { Optional(Double($0)) }, blue, grid: true, ceiling: Double(step) * 3)
+                }
+                if let date = entry.snapshot.flatMap({ Snapshot.parseDate($0.generatedAt) }) {
+                    HStack {
+                        ForEach(0..<5) { index in
+                            if index > 0 { Spacer(minLength: 0) }
+                            Text(clock(date.addingTimeInterval(Double(index - 4) * 900), seconds: false))
+                        }
+                    }.font(.system(size: 6)).foregroundStyle(muted).padding(.leading, 18)
+                }
+            } else {
+                unavailable(entry.snapshot?.historyLimited == true ? "近期日志未完整读取" : (entry.issue ?? "暂无数据"))
+            }
+        }.padding(5).frame(maxHeight: .infinity).background(panel)
+    }
+
+    private var distributionPanel: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack { heading("API 调用分布", "cube.fill"); Spacer(minLength: 0) }
+            if let current, !current.distribution.isEmpty, current.requests > 0 {
+                VStack(spacing: family == .systemMedium ? 2 : 9) {
+                    ForEach(Array(current.distribution.enumerated()), id: \.offset) { index, row in
+                        let ratio = Double(row.count) / Double(current.requests)
+                        let tint = [blue, purple, green][index]
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack { Text(row.name).lineLimit(1); Spacer(minLength: 3); Text(percent(ratio)).monospacedDigit() }
+                                .font(.system(size: family == .systemMedium ? 7 : 11, weight: .medium))
+                            GeometryReader { bounds in
+                                Capsule().fill(Color(rgb: 0xedeef3)).overlay(alignment: .leading) {
+                                    Capsule().fill(tint.gradient).frame(width: bounds.size.width * CGFloat(ratio))
+                                }
+                            }.frame(height: family == .systemMedium ? 3 : 6)
+                        }
+                    }
+                }.frame(maxHeight: .infinity, alignment: .center)
+            } else { unavailable(entry.snapshot?.historyLimited == true ? "近期日志未完整读取" : (current == nil ? "暂无数据" : "暂无调用")) }
+        }.padding(5).frame(maxHeight: .infinity).background(panel)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 0) {
+            foot("平均耗时", current?.averageLatency.map { number($0) + " ms" } ?? "—", "bolt.fill", green, delta(current?.averageLatency, previous?.averageLatency))
+            Divider().padding(.vertical, 4)
+            foot("输入 Tokens", number(current?.input), "arrow.down.to.line", purple, delta(current?.input, previous?.input))
+            Divider().padding(.vertical, 4)
+            foot("输出 Tokens", number(current?.output), "arrow.up.to.line", Color(rgb: 0x14a692), delta(current?.output, previous?.output))
+            Divider().padding(.vertical, 4)
+            foot("更新时间", entry.snapshot.flatMap { Snapshot.parseDate($0.generatedAt) }.map { clock($0) } ?? "—",
+                 "clock.fill", muted, entry.issue == nil && entry.snapshot != nil ? "● 自动刷新" : "—")
+        }.background(panel)
+    }
+
+    private func foot(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ change: String) -> some View {
+        HStack(spacing: 3) {
+            badge(icon, tint, 15)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.system(size: 7)).foregroundStyle(muted)
+                Text(value).font(.system(size: 10, weight: .bold)).monospacedDigit().minimumScaleFactor(0.55)
+                trendText(change)
+            }.lineLimit(1)
+        }.padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func badge(_ icon: String, _ tint: Color, _ size: CGFloat) -> some View {
+        Image(systemName: icon).font(.system(size: size * 0.53, weight: .bold)).foregroundStyle(tint)
+            .frame(width: size, height: size).background(tint.opacity(0.13), in: Circle())
+    }
+    private func heading(_ title: String, _ icon: String) -> some View {
+        Label(title, systemImage: icon).font(.system(size: 9, weight: .bold)).lineLimit(1)
+            .labelStyle(.titleAndIcon)
+    }
+    private var panel: some View {
+        RoundedRectangle(cornerRadius: 6).fill(.white)
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(rgb: 0xe9eaf0), lineWidth: 0.6))
+    }
+    private func unavailable(_ text: String) -> some View {
+        Text(text).font(.system(size: 8)).foregroundStyle(muted).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    private func trendText(_ value: String) -> some View {
+        Text(value).font(.system(size: 6, weight: .medium))
+            .foregroundStyle(value.hasPrefix("↓") ? red : (value.hasPrefix("↑") || value.hasPrefix("●") ? green : muted))
+    }
+    private func number(_ value: Double?) -> String { value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—" }
+    private func percent(_ value: Double?) -> String { value.map { String(format: "%.1f%%", $0 * 100) } ?? "—" }
+    private func clock(_ date: Date, seconds: Bool = true) -> String {
+        let formatter = DateFormatter()
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = seconds ? "HH:mm:ss" : "HH:mm"
+        return formatter.string(from: date)
+    }
+    private func delta(_ value: Double?, _ previous: Double?) -> String {
+        guard let value, let previous, previous > 0 else { return "—" }
+        return change((value - previous) / previous * 100, unit: "%")
+    }
+    private func rateDelta(_ value: Double?, _ previous: Double?) -> String {
+        guard let value, let previous else { return "—" }
+        return change((value - previous) * 100, unit: "pp")
+    }
+    private func change(_ value: Double, unit: String) -> String {
+        if abs(value) < 0.05 { return "0" + unit }
+        return (value > 0 ? "↑ " : "↓ ") + String(format: "%+.1f", value) + unit
+    }
+
+    private func graph(_ values: [Double?], _ tint: Color, grid: Bool, ceiling: Double? = nil) -> some View {
+        Canvas { context, size in
+            let bottom = max(1, size.height - 2)
+            let recorded = values.compactMap { $0 }
+            guard values.count > 1, !recorded.isEmpty else { return }
+            let lower = grid ? 0 : (recorded.min() ?? 0)
+            let span = max(0.00001, (ceiling ?? recorded.max() ?? 1) - lower)
+            if grid {
+                var guides = Path()
+                for index in 0...3 {
+                    let y = 2 + (bottom - 2) * CGFloat(index) / 3
+                    guides.move(to: CGPoint(x: 0, y: y)); guides.addLine(to: CGPoint(x: size.width, y: y))
+                }
+                context.stroke(guides, with: .color(Color(rgb: 0xe9eaf0)), lineWidth: 0.5)
+            }
+            for segment in values.indices.split(whereSeparator: { values[$0] == nil }) {
+                let points = segment.compactMap { index -> CGPoint? in
+                    guard let value = values[index] else { return nil }
+                    return CGPoint(x: 2 + (size.width - 4) * CGFloat(index) / CGFloat(values.count - 1),
+                                   y: bottom - CGFloat((value - lower) / span) * (bottom - 2))
+                }
+                guard let first = points.first, let last = points.last else { continue }
+                var line = Path(); line.move(to: first)
+                for point in points.dropFirst() { line.addLine(to: point) }
+                if grid {
+                    var area = line
+                    area.addLine(to: CGPoint(x: last.x, y: bottom)); area.addLine(to: CGPoint(x: first.x, y: bottom)); area.closeSubpath()
+                    context.fill(area, with: .linearGradient(Gradient(colors: [tint.opacity(0.22), tint.opacity(0.035)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: bottom)))
+                }
+                context.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: grid ? 1.2 : 0.9, lineCap: .round, lineJoin: .round))
+                if grid { for point in points {
+                    context.fill(Path(ellipseIn: CGRect(x: point.x - 1.5, y: point.y - 1.5, width: 3, height: 3)), with: .color(tint))
+                } }
+            }
+        }
+    }
+}
+
+private extension Color {
+    init(rgb: UInt32) {
+        self.init(red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+    }
+}

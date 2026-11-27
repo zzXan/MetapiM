@@ -30,6 +30,11 @@ jobs:
         run: |
           flutter analyze --no-fatal-infos
           flutter test
+          node --test test/pull_to_refresh_test.mjs
+          swiftc ios-support/DashboardSnapshot.swift test/DashboardContractTests.swift -o "$RUNNER_TEMP/dashboard-contract-tests"
+          "$RUNNER_TEMP/dashboard-contract-tests"
+          swiftc ios-support/DashboardSnapshot.swift ios-support/WidgetSession.swift ios-support/WidgetNetwork.swift test/WidgetNetworkTests.swift -o "$RUNNER_TEMP/widget-network-tests"
+          python3 test/widget_network_fixture.py "$RUNNER_TEMP/widget-network-tests"
       - name: Configure native widget
         run: |
           gem install xcodeproj --no-document

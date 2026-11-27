@@ -1,4 +1,5 @@
 import Flutter
+import WidgetKit
 
 final class SharedGroupPlugin: NSObject, FlutterPlugin {
     static func register(with registrar: FlutterPluginRegistrar) {
@@ -19,6 +20,16 @@ final class SharedGroupPlugin: NSObject, FlutterPlugin {
                 }
                 try WidgetSession(server: server, token: token).save(group: group)
                 result(nil)
+            case "refreshSnapshot":
+                Task { @MainActor in
+                    do {
+                        try await WidgetNetwork.refresh(group: group)
+                        WidgetCenter.shared.reloadTimelines(ofKind: "MetapiMWidget")
+                        result(nil)
+                    } catch {
+                        result(FlutterError(code: "SNAPSHOT_REFRESH_FAILED", message: "无法读取仪表盘数据，保留上次快照", details: nil))
+                    }
+                }
             case "clearSession": try WidgetSession.clear(group: group); result(nil)
             default: result(FlutterMethodNotImplemented)
             }

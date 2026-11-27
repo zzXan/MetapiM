@@ -7,12 +7,12 @@ Flutter iOS client for your self-hosted [Metapi](https://github.com/wyf9661/meta
 - Flutter connection form, Keychain-backed saved connection, authenticated validation.
 - WebView loads the server UI; web updates arrive from the server, not an embedded frontend copy.
 - Origin-restricted navigation and web session bootstrap using the existing server auth keys.
-- Foreground/manual refresh, logout and cached widget snapshot removal.
-- WidgetKit medium/large widget with provider balances descending, latest calls, input/output, local cache-read percentage and estimated cost.
+- Returning to the app does not reload the WebView. Pull down from the top and release to refresh. This checks the configured LAN address again; if the address does not change, the current page is reloaded in place. Any polling built into the Metapi website itself is unchanged.
+- The medium/large WidgetKit dashboard displays wallet balance, request and failure counts, cache hit rate, a recent-call chart, API key distribution, latency, token totals and the last update time in the device time zone.
 
-The local cache percentage is `cacheReadTokens / effectiveInput`, using the existing web helper's effective input rule (`cacheRead + cacheCreation > prompt ? prompt + cacheRead + cacheCreation : prompt`). Missing cache data remains unknown, not an invented zero. Cost is `estimatedCost`, displayed as USD with six decimals and `-` when missing. The server is not modified.
+Wallet balance is the dashboard summary's `totalBalance`, shown in USD to two decimals. Activity uses the same grouped proxy-log rows as the web list in rolling one-hour windows. The widget sums `cacheReadTokens` and divides by the summed effective input for rows with known cache usage. Effective input follows the web helper (`cacheRead + cacheCreation > prompt ? prompt + cacheRead + cacheCreation : prompt`). API distribution groups requests by `downstreamKeyName`; percentages use all requests as the denominator, even when only the top three are displayed. Trend comparisons use the preceding hour; the wallet sparkline uses locally observed balances. Beyond the bounded log window the server-provided total remains available, while metrics requiring complete logs show as unavailable. The server is not modified.
 
-Widget snapshots refresh when the app opens/resumes or the user refreshes. The extension currently reads the last successful snapshot; its timeline does not independently fetch live server data. iOS schedules widget updates and does not guarantee real-time refresh.
+Widget snapshots refresh on initial connection, on manual refresh, and independently through the WidgetKit timeline. The widget also has its own refresh button. Failed refreshes retain the last successful snapshot. iOS controls the actual timeline refresh schedule.
 
 ## Build
 
@@ -31,8 +31,8 @@ flutter test
 flutter build ios --release --no-codesign
 ```
 
-The GitHub Actions workflow runs these steps and packages `MetapiM-unsigned.ipa` and `MetapiM-iOS-unsigned.zip`. No Android/APK job is included. An unsigned IPA cannot normally be installed until re-signed; App Groups must be provisioned for both app and extension when signing.
+The GitHub Actions workflow uploads `MetapiM-unsigned.ipa` as its only build output. No Android/APK job is included. An unsigned IPA cannot normally be installed until re-signed; App Groups must be provisioned for both app and extension when signing.
 
-Local environment currently lacks Flutter/Dart, Ruby and Xcode; the first macOS build is not verified. Source checks are not a substitute for compilation. Plugin resolution, extension embedding, server login and widget layout still require that build/device verification.
+The local Swift tests cover the snapshot and the HTTP client; the JavaScript tests cover the pull gesture. Test installation, WebView behavior and the actual WidgetKit layout on iOS after building and signing.
 
 Legacy Swift-only prototypes are not used by the Flutter build and remain as reference material pending cleanup.
