@@ -14,6 +14,10 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
 enum WidgetNetwork {
     private struct Dashboard: Decodable { let totalBalance: Double }
     private struct LogPage: Decodable { let total: Int; let items: [Snapshot.Log] }
+    private struct LogMeta: Decodable {
+        struct Summary: Decodable { let totalCost: Double? }
+        let summary: Summary?
+    }
 
     static func fetch(_ credentials: WidgetSession, now: Date = .now,
                       timeZone: TimeZone = .current) async throws -> Snapshot {
@@ -47,8 +51,23 @@ enum WidgetNetwork {
         let start = calendar.startOfDay(for: end)
         guard let priorClock = calendar.date(byAdding: .day, value: -1, to: end) else { throw URLError(.cannotParseResponse) }
         let earlier = calendar.startOfDay(for: priorClock)
+        let priorEnd = min(priorClock, start)
         async let dashboard = get("api/stats/dashboard", query: [.init(name: "view", value: "summary")])
         async let sites = get("api/sites")
+
+        @Sendable func totalCost(_ from: Date, _ to: Date) async -> Double? {
+            guard from < to else { return 0 }
+            let dateFormatter = ISO8601DateFormatter()
+            let query: [URLQueryItem] = [
+                .init(name: "view", value: "meta"),
+                .init(name: "from", value: dateFormatter.string(from: from)),
+                .init(name: "to", value: dateFormatter.string(from: to)),
+            ]
+            guard let data = try? await get("api/stats/proxy-logs", query: query),
+                  let cost = (try? JSONDecoder().decode(LogMeta.self, from: data))?.summary?.totalCost,
+                  cost.isFinite else { return nil }
+            return cost
+        }
 
         // Read a bounded number of pages. Never present a partial page as a total.
         func period(_ from: Date, _ to: Date) async throws -> Snapshot.Period? {
@@ -84,8 +103,13 @@ enum WidgetNetwork {
             }
             return nil
         }
-        let current = try await period(start, end)
-        let previous = try? await period(earlier, min(priorClock, start))
+        async let todayCost = totalCost(start, end)
+        async let yesterdayCost = totalCost(earlier, priorEnd)
+        var current = try await period(start, end)
+        var previous = try? await period(earlier, priorEnd)
+        // The server summary covers the entire window independently of log pagination.
+        if let cost = await todayCost { current?.estimatedCost = cost }
+        if let cost = await yesterdayCost { previous?.estimatedCost = cost }
         let balance = try JSONDecoder().decode(Dashboard.self, from: await dashboard).totalBalance
         let siteBalances = (try? JSONDecoder().decode([Snapshot.SiteBalance].self, from: await sites))
             .map(Snapshot.SiteBalance.top)

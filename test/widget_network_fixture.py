@@ -47,22 +47,30 @@ class Handler(BaseHTTPRequestHandler):
                 {'id': 1, 'name': 'Alpha', 'totalBalance': 8.25, 'apiKey': 'fixture-secret'},
                 {'id': 4, 'name': 'Delta', 'totalBalance': None},
             ] if mode != 'capped' else []
-        elif path == 'api/stats/proxy-logs' and query.get('view') == ['query']:
+        elif path == 'api/stats/proxy-logs' and query.get('view') in (['query'], ['meta']):
             start = datetime.fromisoformat(query['from'][0])
             end = datetime.fromisoformat(query['to'][0])
-            if start.hour != 16 or end.hour != 11 or end - start != timedelta(hours=19) or query.get('limit') != ['100']:
+            meta = query['view'] == ['meta']
+            if start.hour != 16 or end.hour != 11 or end - start != timedelta(hours=19) or (not meta and query.get('limit') != ['100']):
                 violations.append('invalid time window or page size')
                 self.send_error(400)
                 return
-            if end.day == 26:
+            if meta:
+                if mode == 'legacy' or (mode == 'previous-failed' and end.day == 26):
+                    self.send_error(404)
+                    return
+                cost = 0.5 if end.day == 26 else (0 if mode == 'zero-cost' else 1.234567)
+                payload = {'summary': {'totalCost': cost}}
+            elif end.day == 26:
                 if mode == 'previous-failed':
                     self.send_error(503)
                     return
-                payload = {'total': 0, 'items': []}
+                rows = [{'id': 1, 'createdAt': query['from'][0], 'status': 'success'}] if mode == 'full' else []
+                payload = {'total': len(rows), 'items': rows}
             else:
                 offset = int(query['offset'][0])
                 seen[mode].add(offset)
-                total = 12001 if mode == 'capped' else (0 if mode == 'redirect' else 2751)
+                total = 12001 if mode in ('capped', 'zero-cost') else (0 if mode == 'redirect' else 2751)
                 shown_total = total - 1 if mode == 'inconsistent' and offset > 0 else total
                 items = []
                 for index in range(offset, min(offset + 100, total)):
@@ -73,6 +81,7 @@ class Handler(BaseHTTPRequestHandler):
                         'downstreamKeyName': 'Agent Router' if index < 1890 else 'Moyuu' if index < 2553 else 'Xcode',
                         'latencyMs': 287, 'promptTokens': 100, 'completionTokens': 2,
                         'cacheReadTokens': 90, 'cacheCreationTokens': 0,
+                        'estimatedCost': (2.75 if index == 0 else 0) if mode == 'legacy' else None,
                     })
                 payload = {'total': shown_total, 'items': items}
         else:

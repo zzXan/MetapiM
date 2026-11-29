@@ -36,7 +36,7 @@ struct Snapshot: Codable {
         let requestSeries: [Int]
         let failureSeries: [Int]?
         let cacheSeries: [Double?]
-        let estimatedCost: Double?
+        var estimatedCost: Double?
         let costSeries: [Double?]?
 
         static func countOnly(_ count: Int) -> Period {
