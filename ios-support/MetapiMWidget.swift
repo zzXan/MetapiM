@@ -52,7 +52,7 @@ struct MetapiMWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "MetapiMWidget", provider: Provider()) { Summary(entry: $0) }
             .configurationDisplayName("MetapiM")
-            .description("钱包余额、调用趋势与 API 分布")
+            .description("钱包余额、调用趋势与中转站余额")
             .supportedFamilies([.systemMedium, .systemLarge])
             .contentMarginsDisabled()
     }

@@ -37,6 +37,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             payload = {'totalBalance': 128.5}
+        elif path == 'api/sites' and not query:
+            if mode == 'previous-failed':
+                self.send_error(503)
+                return
+            payload = [
+                {'id': 2, 'name': 'Beta', 'totalBalance': 0},
+                {'id': 3, 'name': 'Gamma', 'totalBalance': -0.50},
+                {'id': 1, 'name': 'Alpha', 'totalBalance': 8.25, 'apiKey': 'fixture-secret'},
+                {'id': 4, 'name': 'Delta', 'totalBalance': None},
+            ] if mode != 'capped' else []
         elif path == 'api/stats/proxy-logs' and query.get('view') == ['query']:
             start = datetime.fromisoformat(query['from'][0])
             end = datetime.fromisoformat(query['to'][0])

@@ -45,6 +45,7 @@ enum WidgetNetwork {
         let start = end.addingTimeInterval(-3600)
         let earlier = start.addingTimeInterval(-3600)
         async let dashboard = get("api/stats/dashboard", query: [.init(name: "view", value: "summary")])
+        async let sites = get("api/sites")
 
         // Read a bounded number of pages. Never present a partial page as a total.
         func period(_ from: Date, _ to: Date) async throws -> Snapshot.Period? {
@@ -77,9 +78,12 @@ enum WidgetNetwork {
         let current = try await period(start, end)
         let previous = try? await period(earlier, start)
         let balance = try JSONDecoder().decode(Dashboard.self, from: await dashboard).totalBalance
+        let siteBalances = (try? JSONDecoder().decode([Snapshot.SiteBalance].self, from: await sites))
+            .map(Snapshot.SiteBalance.top)
         return Snapshot(generatedAt: formatter.string(from: end), walletBalance: balance,
                         current: current, previous: previous,
-                        historyLimited: current?.requestSeries.isEmpty ?? true, walletHistory: nil)
+                        historyLimited: current?.requestSeries.isEmpty ?? true, walletHistory: nil,
+                        siteBalances: siteBalances)
     }
 
     @MainActor static func refresh(group: String) async throws {
@@ -96,7 +100,8 @@ enum WidgetNetwork {
         }
         let saved = Snapshot(generatedAt: snapshot.generatedAt, walletBalance: snapshot.walletBalance,
                              current: snapshot.current, previous: snapshot.previous,
-                             historyLimited: snapshot.historyLimited, walletHistory: history)
+                             historyLimited: snapshot.historyLimited, walletHistory: history,
+                             siteBalances: snapshot.siteBalances)
         let data = try JSONEncoder().encode(saved)
         defaults.set(String(decoding: data, as: UTF8.self), forKey: "metapim.snapshot")
     }

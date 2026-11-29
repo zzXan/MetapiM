@@ -17,7 +17,7 @@ struct DashboardContractTests {
         precondition(current.requests == 3 && current.failures == 1)
         precondition(current.input == 270 && current.output == 22 && current.averageLatency == 300)
         precondition(abs(current.cacheRate! - 117.0 / 220.0) < 0.0000001)
-        precondition(current.distribution.map(\.name) == ["Xcode", "Moyuu"])
+
         precondition(current.requestSeries.enumerated().filter { $0.element > 0 }.map(\.offset) == [0, 1, 11])
         precondition(current.cacheSeries[2] == nil)
         let incomplete = Snapshot.Period.countOnly(2751)
@@ -26,7 +26,7 @@ struct DashboardContractTests {
         precondition(empty.requests == 0 && empty.cacheRate == nil && empty.output == 0)
         let snap = Snapshot(generatedAt: "2026-11-27T11:00:00Z", walletBalance: 12.34, current: current,
                             previous: nil, historyLimited: false,
-                            walletHistory: [Snapshot.BalancePoint(at: "2026-11-27T10:55:00Z", balance: 12.50)])
+                            walletHistory: [Snapshot.BalancePoint(at: "2026-11-27T10:55:00Z", balance: 12.50)], siteBalances: nil)
         let graphPoint = Snapshot.BalancePoint(at: "2026-11-27T11:00:00Z", balance: 12.34)
         let history = Snapshot.updatedBalanceHistory(snap.walletHistory, point: graphPoint)
         precondition(history.map(\.balance) == [12.50, 12.34])

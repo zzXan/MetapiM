@@ -1,9 +1,23 @@
 import Foundation
 
 struct Snapshot: Codable {
-    struct Distribution: Codable {
+    struct SiteBalance: Codable {
+        let id: Int
         let name: String
-        let count: Int
+        let totalBalance: Double?
+
+        static func top(_ sites: [Self]) -> [Self] {
+            Array(sites.sorted { lhs, rhs in
+                switch (lhs.totalBalance, rhs.totalBalance) {
+                case let (a?, b?) where a != b: return a > b
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default:
+                    if lhs.name != rhs.name { return lhs.name < rhs.name }
+                    return lhs.id < rhs.id
+                }
+            }.prefix(4))
+        }
     }
 
     struct BalancePoint: Codable {
@@ -18,14 +32,14 @@ struct Snapshot: Codable {
         let averageLatency: Double?
         let input: Double?
         let output: Double?
-        let distribution: [Distribution]
+
         let requestSeries: [Int]
         let failureSeries: [Int]?
         let cacheSeries: [Double?]
 
         static func countOnly(_ count: Int) -> Period {
             Period(requests: count, failures: nil, cacheRate: nil, averageLatency: nil,
-                   input: nil, output: nil, distribution: [], requestSeries: [], failureSeries: nil, cacheSeries: [])
+                   input: nil, output: nil, requestSeries: [], failureSeries: nil, cacheSeries: [])
         }
 
         static func make(_ logs: [Log], from: Date) -> Period {
@@ -33,7 +47,7 @@ struct Snapshot: Codable {
             var failures = requests
             var inputs = Array(repeating: 0.0, count: 12)
             var cache = inputs
-            var keys: [String: Int] = [:]
+
             var latency: [Double] = [], outputs: [Double] = [], allInputs: [Double] = []
             var completeStatus = true
             for log in logs {
@@ -53,20 +67,11 @@ struct Snapshot: Codable {
                         cache[index] += min(read, input)
                     }
                 }
-                let key = log.downstreamKeyName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                keys[key.isEmpty ? "未标记" : key, default: 0] += 1
+
             }
             let count = requests.reduce(0, +)
             let cacheDenominator = inputs.reduce(0, +)
-            var distribution: [Distribution] = []
-            for (name, count) in keys {
-                distribution.append(Distribution(name: name, count: count))
-            }
-            distribution.sort { lhs, rhs in
-                if lhs.count == rhs.count { return lhs.name < rhs.name }
-                return lhs.count > rhs.count
-            }
-            let topKeys: [Distribution] = Array(distribution.prefix(3))
+
             let failedCount: Int? = completeStatus ? failures.reduce(0, +) : nil
             let failureSeries: [Int]? = completeStatus ? failures : nil
             let cacheRate: Double? = cacheDenominator > 0 ? cache.reduce(0, +) / cacheDenominator : nil
@@ -79,7 +84,7 @@ struct Snapshot: Codable {
             }
             return Period(requests: count, failures: failedCount, cacheRate: cacheRate,
                           averageLatency: averageLatency, input: inputTotal, output: outputTotal,
-                          distribution: topKeys, requestSeries: requests,
+                          requestSeries: requests,
                           failureSeries: failureSeries, cacheSeries: cacheSeries)
         }
     }
@@ -88,7 +93,7 @@ struct Snapshot: Codable {
         let id: Int
         let createdAt: String?
         let status: String?
-        let downstreamKeyName: String?
+
         let latencyMs: Double?
         let promptTokens: Double?
         let completionTokens: Double?
@@ -110,6 +115,7 @@ struct Snapshot: Codable {
     let previous: Period?
     let historyLimited: Bool?
     let walletHistory: [BalancePoint]?
+    let siteBalances: [SiteBalance]?
 
     static func updatedBalanceHistory(_ history: [BalancePoint]?, point: BalancePoint) -> [BalancePoint] {
         var points = history ?? []
