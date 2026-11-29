@@ -31,7 +31,7 @@ flutter test
 flutter build ios --release --no-codesign
 ```
 
-The GitHub Actions workflow uploads `MetapiM-unsigned.ipa` as its only build output. No Android/APK job is included. An unsigned IPA cannot normally be installed until re-signed; App Groups must be provisioned for both app and extension when signing.
+The GitHub Actions workflow uploads `MetapiM-unsigned.ipa` as its only build output. No Android/APK job is included. The packaging step adds certificate-free ad-hoc signatures so SideStore can read the embedded App Group declaration from both the app and Widget binaries. CI checks both declarations before creating the IPA. These are not device-installable signatures: import the IPA into SideStore, keep the Widget extension, and let SideStore authorize the same App Group for both bundles under your team. Open MetapiM after installation and pull down from the top of the page to refresh the widget snapshot.
 
 The local Swift tests cover the snapshot and the HTTP client; the JavaScript tests cover the pull gesture. Test installation, WebView behavior and the actual WidgetKit layout on iOS after building and signing.
 

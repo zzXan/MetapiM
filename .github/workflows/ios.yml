@@ -31,6 +31,7 @@ jobs:
           flutter analyze --no-fatal-infos
           flutter test
           node --test test/pull_to_refresh_test.mjs
+          python3 -m unittest discover -s test -p test_prepare_sidestore.py
           swiftc ios-support/DashboardSnapshot.swift test/DashboardContractTests.swift -o "$RUNNER_TEMP/dashboard-contract-tests"
           "$RUNNER_TEMP/dashboard-contract-tests"
           swiftc ios-support/DashboardSnapshot.swift ios-support/WidgetSession.swift ios-support/WidgetNetwork.swift test/WidgetNetworkTests.swift -o "$RUNNER_TEMP/widget-network-tests"
@@ -51,6 +52,7 @@ jobs:
           rm -rf output
           mkdir -p output/Payload
           cp -R build/ios/iphoneos/Runner.app output/Payload/MetapiM.app
+          python3 scripts/prepare_sidestore.py output/Payload/MetapiM.app ios
           cd output
           /usr/bin/zip -qry MetapiM-unsigned.ipa Payload
           unzip -t MetapiM-unsigned.ipa
