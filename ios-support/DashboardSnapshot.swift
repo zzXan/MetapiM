@@ -36,10 +36,13 @@ struct Snapshot: Codable {
         let requestSeries: [Int]
         let failureSeries: [Int]?
         let cacheSeries: [Double?]
+        let estimatedCost: Double?
+        let costSeries: [Double?]?
 
         static func countOnly(_ count: Int) -> Period {
             Period(requests: count, failures: nil, cacheRate: nil, averageLatency: nil,
-                   input: nil, output: nil, requestSeries: [], failureSeries: nil, cacheSeries: [])
+                   input: nil, output: nil, requestSeries: [], failureSeries: nil, cacheSeries: [],
+                   estimatedCost: nil, costSeries: nil)
         }
 
         static func make(_ logs: [Log], from: Date) -> Period {
@@ -47,6 +50,8 @@ struct Snapshot: Codable {
             var failures = requests
             var inputs = Array(repeating: 0.0, count: 12)
             var cache = inputs
+            var costs = inputs
+            var knownCosts = Array(repeating: true, count: requests.count)
 
             var latency: [Double] = [], outputs: [Double] = [], allInputs: [Double] = []
             var completeStatus = true
@@ -56,6 +61,8 @@ struct Snapshot: Codable {
                 guard seconds >= 0 && seconds < 3600 else { continue }
                 let index = Int(seconds / 300)
                 requests[index] += 1
+                if let cost = log.estimatedCost, cost.isFinite { costs[index] += cost }
+                else { knownCosts[index] = false }
                 if let status = log.status { if status != "success" { failures[index] += 1 } }
                 else { completeStatus = false }
                 if let value = log.latencyMs, value >= 0 { latency.append(value) }
@@ -82,10 +89,13 @@ struct Snapshot: Codable {
                 guard inputs[index] > 0 else { return nil }
                 return cache[index] / inputs[index]
             }
+            let costSeries: [Double?] = costs.indices.map { knownCosts[$0] ? costs[$0] : nil }
+            let estimatedCost: Double? = knownCosts.contains(false) ? nil : costs.reduce(0, +)
             return Period(requests: count, failures: failedCount, cacheRate: cacheRate,
                           averageLatency: averageLatency, input: inputTotal, output: outputTotal,
                           requestSeries: requests,
-                          failureSeries: failureSeries, cacheSeries: cacheSeries)
+                          failureSeries: failureSeries, cacheSeries: cacheSeries,
+                          estimatedCost: estimatedCost, costSeries: costSeries)
         }
     }
 
@@ -99,6 +109,7 @@ struct Snapshot: Codable {
         let completionTokens: Double?
         let cacheReadTokens: Double?
         let cacheCreationTokens: Double?
+        let estimatedCost: Double?
 
         var date: Date? { createdAt.flatMap(Snapshot.parseDate) }
         var effectiveInput: Double? {

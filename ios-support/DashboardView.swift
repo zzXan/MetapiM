@@ -18,28 +18,20 @@ struct Summary: View {
     var body: some View {
         GeometryReader { geometry in
             let compact = family == .systemMedium
-            let inset: CGFloat = compact ? 9 : 12
+            let inset: CGFloat = max(6, geometry.size.width * 24 / 1681)
+            let columnGap = geometry.size.width * 15 / 1681
+            let scale = min(geometry.size.width / 355, geometry.size.height / 175)
             let layout = DashboardLayout(height: geometry.size.height, compact: compact, hasNote: note != nil)
             VStack(spacing: layout.gap) {
                 header(height: layout.header)
-                HStack(spacing: 4) {
-                    tile("总请求数", number(current.map { Double($0.requests) }), "iphone", blue, 0xf2f7ff,
-                         delta(current.map { Double($0.requests) }, previous.map { Double($0.requests) }), current?.requestSeries.map { Optional(Double($0)) } ?? [])
-                    tile("缓存命中率", percent(current?.cacheRate), "cylinder.split.1x2.fill", green, 0xf2f8f5,
-                         rateDelta(current?.cacheRate, previous?.cacheRate), current?.cacheSeries ?? [])
-                    tile("失败请求数", number(current?.failures.map { Double($0) }), "exclamationmark.circle.fill", red, 0xfdf3f6,
-                         delta(current?.failures.map { Double($0) }, previous?.failures.map { Double($0) }), current?.failureSeries?.map { Optional(Double($0)) } ?? [])
-                    tile("钱包余额", entry.snapshot?.walletBalance.map { String(format: "$%.2f", $0) } ?? "—", "dollarsign", purple, 0xf8f4ff,
-                         delta(entry.snapshot?.walletBalance, entry.snapshot?.walletHistory?.dropLast().last?.balance),
-                         entry.snapshot?.walletHistory?.map { Optional($0.balance) } ?? [])
-                }.frame(height: layout.tiles)
-                HStack(spacing: 6) {
-                    chartPanel(short: layout.shortPanels, showTimes: layout.panels >= 42)
-                        .frame(width: max(0, (geometry.size.width - inset * 2 - 6) * 0.49), height: layout.panels)
-                    siteBalancePanel(short: layout.shortPanels, maxRows: layout.balanceRows)
+                metrics(scale: scale, gap: columnGap).frame(height: layout.tiles)
+                HStack(spacing: columnGap) {
+                    chartPanel(scale: scale)
+                        .frame(width: max(0, (geometry.size.width - inset * 2 - columnGap) / 2), height: layout.panels)
+                    siteBalancePanel(short: layout.panels < 58, maxRows: layout.balanceRows)
                         .frame(maxWidth: .infinity).frame(height: layout.panels)
                 }
-                footer.frame(height: layout.footer)
+                footer(scale: scale).frame(height: layout.footer)
                 if let note {
                     Text(note).font(.system(size: 9)).foregroundStyle(muted).lineLimit(2).frame(height: layout.note)
                 }
@@ -51,79 +43,95 @@ struct Summary: View {
         .containerBackground(Color(rgb: 0xfcfcfd), for: .widget)
     }
 
+    private func metrics(scale: CGFloat, gap: CGFloat) -> some View {
+        HStack(spacing: gap) {
+            tile("总请求数", number(current.map { Double($0.requests) }), "iphone", blue, 0xf3f7fe,
+                 delta(current.map { Double($0.requests) }, previous.map { Double($0.requests) }), current?.requestSeries.map { Optional(Double($0)) } ?? [], scale: scale)
+            tile("缓存命中率", percent(current?.cacheRate), "cylinder.split.1x2.fill", green, 0xf6f8f8,
+                 rateDelta(current?.cacheRate, previous?.cacheRate), current?.cacheSeries ?? [], scale: scale)
+            tile("失败请求数", number(current?.failures.map { Double($0) }), "exclamationmark.circle.fill", red, 0xfdf5f7,
+                 delta(current?.failures.map { Double($0) }, previous?.failures.map { Double($0) }), current?.failureSeries?.map { Optional(Double($0)) } ?? [], scale: scale)
+            tile("API 费用", current?.estimatedCost.map { String(format: "$%.4f", $0) } ?? "—", "dollarsign", purple, 0xf9f5fe,
+                 delta(current?.estimatedCost, previous?.estimatedCost), current?.costSeries ?? [], scale: scale)
+        }
+    }
+
     private var note: String? {
         guard family != .systemMedium else { return nil }
         return entry.issue ?? (entry.snapshot?.historyLimited == true ? "日志未完整读取，调用统计暂不可用" : nil)
     }
 
     private func header(height: CGFloat) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: height * 0.32) {
             Text("M").font(.system(size: height * 0.65, weight: .black, design: .rounded)).italic()
                 .foregroundStyle(LinearGradient(colors: [Color(rgb: 0x4ba1ff), blue], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: height, height: height)
+                .frame(width: height * 1.15, height: height * 0.96)
                 .background(Color(rgb: 0xe6efff), in: RoundedRectangle(cornerRadius: 5))
-            Text("MetapiM").font(.system(size: family == .systemMedium ? 15 : 17, weight: .bold)).lineLimit(1)
+            Text("MetapiM").font(.system(size: height * 0.56, weight: .bold)).lineLimit(1)
             Spacer()
             Button(intent: RefreshMetapiWidgetIntent()) {
-                Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold))
-                    .frame(width: 34, height: height).contentShape(Rectangle())
+                Image(systemName: "arrow.clockwise").font(.system(size: height * 0.57, weight: .semibold))
+                    .frame(width: height * 1.5, height: height).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("刷新小组件")
-        }.frame(height: height)
+        }.padding(.horizontal, height * 0.3).frame(height: height)
     }
 
     private func tile(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ fill: UInt32,
-                      _ change: String, _ series: [Double?]) -> some View {
-        let compact = family == .systemMedium
-        return VStack(alignment: .leading, spacing: compact ? 0 : 3) {
-            HStack(spacing: 3) {
-                badge(icon, tint, compact ? 10 : 16)
-                Text(title).font(.system(size: compact ? 8 : 9, weight: .medium))
-                    .foregroundStyle(muted).minimumScaleFactor(0.8)
+                      _ change: String, _ series: [Double?], scale: CGFloat) -> some View {
+        GeometryReader { box in
+            let w = box.size.width
+            HStack(spacing: w * 0.025) {
+                badge(icon, tint, min(w * 0.22, 20 * scale))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).font(.system(size: 6.4 * scale, weight: .semibold)).foregroundStyle(muted).minimumScaleFactor(0.75)
+                    Text(value).font(.system(size: 10.5 * scale, weight: .bold)).minimumScaleFactor(0.55)
+                    trendText(change, size: 5.6 * scale)
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text(value).font(.system(size: compact ? 11 : 17, weight: .bold))
-                .monospacedDigit().minimumScaleFactor(0.65)
-            HStack(spacing: 2) {
-                trendText(change).layoutPriority(1)
-                Spacer(minLength: 0)
+            .lineLimit(1).padding(.leading, w * 0.035).padding(.trailing, w * 0.28)
+            .frame(width: w, height: box.size.height, alignment: .leading)
+            .overlay(alignment: .bottomTrailing) {
                 if series.compactMap({ $0 }).count > 1 {
-                    graph(series, tint, grid: false).frame(width: compact ? 17 : 23, height: compact ? 8 : 11)
+                    graph(series, tint, grid: false)
+                        .frame(width: w * 0.25, height: box.size.height * 0.32)
+                        .padding(.trailing, w * 0.035).padding(.bottom, box.size.height * 0.17)
                         .accessibilityHidden(true)
                 }
             }
-        }.lineLimit(1).padding(.horizontal, 5)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(LinearGradient(colors: [Color(rgb: fill), tint.opacity(0.075)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(tint.opacity(0.1), lineWidth: 0.5))
+        }
+        .background(Color(rgb: fill), in: RoundedRectangle(cornerRadius: 7 * scale))
+        .overlay(RoundedRectangle(cornerRadius: 7 * scale).strokeBorder(tint.opacity(0.12), lineWidth: 0.55))
     }
 
-    private func chartPanel(short: Bool, showTimes: Bool) -> some View {
-        VStack(alignment: .leading, spacing: short ? 1 : 3) {
+    private func chartPanel(scale: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 3 * scale) {
             HStack(spacing: 3) {
-                heading(short ? "调用趋势" : "最近调用情况", "chart.bar.fill")
+                heading("最近调用情况", "chart.bar.fill", size: 7.4 * scale)
                 Spacer(minLength: 0)
-                Text("近 1 小时").font(.system(size: 7)).foregroundStyle(muted).lineLimit(1)
+                Text("最近 1 小时").font(.system(size: 6.5 * scale)).foregroundStyle(muted).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 5.5 * scale)).foregroundStyle(muted).accessibilityHidden(true)
             }
             if let current, !current.requestSeries.isEmpty {
                 let step = max(1, Int(ceil(Double(current.requestSeries.max() ?? 0) / 3)))
                 HStack(spacing: 3) {
-                    VStack(spacing: 0) { ForEach(short ? [3, 0] : [3, 2, 1, 0], id: \.self) { tick in
-                        Text("\(tick * step)").font(.system(size: 6)).foregroundStyle(muted)
+                    VStack(spacing: 0) { ForEach([3, 2, 1, 0], id: \.self) { tick in
+                        Text("\(tick * step)").font(.system(size: 5.6 * scale)).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.6)
                         if tick > 0 { Spacer(minLength: 0) }
-                    } }.frame(width: 16, alignment: .trailing)
+                    } }.frame(width: 12 * scale, alignment: .trailing)
                     graph(current.requestSeries.map { Optional(Double($0)) }, blue, grid: true, ceiling: Double(step) * 3)
                 }
-                if showTimes, let date = entry.snapshot.flatMap({ Snapshot.parseDate($0.generatedAt) }) {
+                if let date = entry.snapshot.flatMap({ Snapshot.parseDate($0.generatedAt) }) {
                     HStack(spacing: 1) {
-                        ForEach(family == .systemMedium ? [0, 2, 4] : [0, 1, 2, 3, 4], id: \.self) { index in
+                        ForEach(0..<5) { index in
                             if index > 0 { Spacer(minLength: 0) }
                             Text(clock(date.addingTimeInterval(Double(index - 4) * 900), seconds: false))
                         }
-                    }.font(.system(size: 6)).foregroundStyle(muted).padding(.leading, 18)
+                    }.font(.system(size: 5.7 * scale)).foregroundStyle(muted).lineLimit(1).padding(.leading, 15 * scale)
                 }
             } else {
                 unavailable(entry.snapshot?.historyLimited == true ? "近期日志未完整读取" : (entry.issue ?? "暂无数据"))
             }
-        }.padding(short ? 3 : 5).frame(maxWidth: .infinity, maxHeight: .infinity).background(panel)
+        }.padding(6 * scale).frame(maxWidth: .infinity, maxHeight: .infinity).background(panel)
     }
 
     private func siteBalancePanel(short: Bool, maxRows: Int) -> some View {
@@ -161,40 +169,51 @@ struct Summary: View {
         }.padding(short ? 3 : 5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(panel)
     }
 
-    private var footer: some View {
+    private func footer(scale: CGFloat) -> some View {
         HStack(spacing: 0) {
-            foot("平均耗时", current?.averageLatency.map { number($0) + " ms" } ?? "—", "bolt.fill", green, delta(current?.averageLatency, previous?.averageLatency))
+            foot("平均耗时", current?.averageLatency.map { number($0) + " ms" } ?? "—", "bolt.fill", green, delta(current?.averageLatency, previous?.averageLatency), scale: scale)
             Divider().padding(.vertical, 4)
-            foot("输入 Tokens", number(current?.input), "arrow.down.to.line", purple, delta(current?.input, previous?.input))
+            foot("输入 Tokens", number(current?.input), "arrow.down.to.line", purple, delta(current?.input, previous?.input), scale: scale)
             Divider().padding(.vertical, 4)
-            foot("输出 Tokens", number(current?.output), "arrow.up.to.line", Color(rgb: 0x14a692), delta(current?.output, previous?.output))
+            foot("输出 Tokens", number(current?.output), "arrow.up.to.line", Color(rgb: 0x14a692), delta(current?.output, previous?.output), scale: scale)
             Divider().padding(.vertical, 4)
             foot("更新时间", entry.snapshot.flatMap { Snapshot.parseDate($0.generatedAt) }.map { clock($0) } ?? "—",
-                 "clock.fill", muted, entry.issue == nil && entry.snapshot != nil ? "● 自动刷新" : "—")
+                 "clock.fill", muted, entry.issue == nil && entry.snapshot != nil ? "● 自动刷新" : "—", scale: scale, status: true)
         }.background(panel)
     }
 
-    private func foot(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ change: String) -> some View {
-        HStack(spacing: 3) {
-            if family != .systemMedium { badge(icon, tint, 18) }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.system(size: 8)).foregroundStyle(muted).minimumScaleFactor(0.75)
-                Text(value).font(.system(size: 10, weight: .bold)).monospacedDigit().minimumScaleFactor(0.7)
-                trendText(change)
+    private func foot(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ change: String, scale: CGFloat, status: Bool = false) -> some View {
+        HStack(spacing: 3 * scale) {
+            badge(icon, tint, 17 * scale)
+            VStack(alignment: .leading, spacing: scale) {
+                Text(title).font(.system(size: 6.2 * scale, weight: .semibold)).foregroundStyle(muted).minimumScaleFactor(0.75)
+                if status {
+                    footerValue(value, scale: scale)
+                    trendText(change, size: 5.4 * scale)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 2 * scale) {
+                        footerValue(value, scale: scale).layoutPriority(1)
+                        trendText(change, size: 5.2 * scale)
+                    }
+                }
             }.lineLimit(1)
-        }.padding(.horizontal, 5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }.padding(.horizontal, 4 * scale).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private func footerValue(_ value: String, scale: CGFloat) -> some View {
+        Text(value).font(.system(size: 8.9 * scale, weight: .bold)).minimumScaleFactor(0.6)
     }
 
     private func badge(_ icon: String, _ tint: Color, _ size: CGFloat) -> some View {
         Image(systemName: icon).font(.system(size: size * 0.53, weight: .bold)).foregroundStyle(tint)
             .frame(width: size, height: size).background(tint.opacity(0.13), in: Circle())
     }
-    private func heading(_ title: String, _ icon: String) -> some View {
+    private func heading(_ title: String, _ icon: String, size: CGFloat = 9) -> some View {
         Label {
             Text(title).minimumScaleFactor(0.8)
         } icon: {
             Image(systemName: icon).foregroundStyle(blue)
-        }.font(.system(size: 9, weight: .bold)).lineLimit(1)
+        }.font(.system(size: size, weight: .bold)).lineLimit(1)
     }
     private var panel: some View {
         RoundedRectangle(cornerRadius: 8).fill(.white)
@@ -203,8 +222,8 @@ struct Summary: View {
     private func unavailable(_ text: String) -> some View {
         Text(text).font(.system(size: 8)).foregroundStyle(muted).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    private func trendText(_ value: String) -> some View {
-        Text(value).font(.system(size: 7, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+    private func trendText(_ value: String, size: CGFloat = 7) -> some View {
+        Text(value).font(.system(size: size, weight: .medium)).lineLimit(1).minimumScaleFactor(0.65)
             .foregroundStyle(value.hasPrefix("↓") ? red : (value.hasPrefix("↑") || value.hasPrefix("●") ? green : muted))
     }
     private func number(_ value: Double?) -> String { value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—" }
@@ -241,6 +260,10 @@ struct Summary: View {
                     let y = 2 + (bottom - 2) * CGFloat(index) / 3
                     guides.move(to: CGPoint(x: 0, y: y)); guides.addLine(to: CGPoint(x: size.width, y: y))
                 }
+                for index in 0...4 {
+                    let x = 2 + (size.width - 4) * CGFloat(index) / 4
+                    guides.move(to: CGPoint(x: x, y: 2)); guides.addLine(to: CGPoint(x: x, y: bottom))
+                }
                 context.stroke(guides, with: .color(Color(rgb: 0xe9eaf0)), lineWidth: 0.5)
             }
             for segment in values.indices.split(whereSeparator: { values[$0] == nil }) {
@@ -252,14 +275,14 @@ struct Summary: View {
                 guard let first = points.first, let last = points.last else { continue }
                 var line = Path(); line.move(to: first)
                 for point in points.dropFirst() { line.addLine(to: point) }
-                if grid {
+                if points.count > 1 {
                     var area = line
                     area.addLine(to: CGPoint(x: last.x, y: bottom)); area.addLine(to: CGPoint(x: first.x, y: bottom)); area.closeSubpath()
-                    context.fill(area, with: .linearGradient(Gradient(colors: [tint.opacity(0.22), tint.opacity(0.035)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: bottom)))
+                    context.fill(area, with: .linearGradient(Gradient(colors: [tint.opacity(grid ? 0.22 : 0.12), tint.opacity(0.025)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: bottom)))
                 }
                 context.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: grid ? 1.35 : 0.9, lineCap: .round, lineJoin: .round))
                 if grid { for point in points {
-                    let radius: CGFloat = point == last ? 1.8 : 1.2
+                    let radius: CGFloat = point == last ? 2.5 : 1.35
                     context.fill(Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)), with: .color(tint))
                 } }
             }
