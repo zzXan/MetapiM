@@ -28,10 +28,10 @@ struct Summary: View {
                 HStack(spacing: columnGap) {
                     chartPanel(scale: scale)
                         .frame(width: max(0, (geometry.size.width - inset * 2 - columnGap) / 2), height: layout.panels)
-                    siteBalancePanel(short: layout.panels < 58, maxRows: layout.balanceRows)
+                    siteBalancePanel(scale: scale, maxRows: layout.balanceRows)
                         .frame(maxWidth: .infinity).frame(height: layout.panels)
                 }
-                footer(scale: scale).frame(height: layout.footer)
+                footer(scale: scale, sideInset: layout.footerSideInset).frame(height: layout.footer)
                 if let note {
                     Text(note).font(.system(size: 9)).foregroundStyle(muted).lineLimit(2).frame(height: layout.note)
                 }
@@ -46,13 +46,16 @@ struct Summary: View {
     private func metrics(scale: CGFloat, gap: CGFloat) -> some View {
         HStack(spacing: gap) {
             tile("总请求数", number(current.map { Double($0.requests) }), "iphone", blue, 0xf3f7fe,
-                 delta(current.map { Double($0.requests) }, previous.map { Double($0.requests) }), current?.requestSeries.map { Optional(Double($0)) } ?? [], scale: scale)
+                 delta(current.map { Double($0.requests) }, previous.map { Double($0.requests) }), current?.requestSeries.map { Optional(Double($0)) } ?? [], scale: scale,
+                 short: abbreviated(current.map { Double($0.requests) }))
             tile("缓存命中率", percent(current?.cacheRate), "cylinder.split.1x2.fill", green, 0xf6f8f8,
                  rateDelta(current?.cacheRate, previous?.cacheRate), current?.cacheSeries ?? [], scale: scale)
             tile("失败请求数", number(current?.failures.map { Double($0) }), "exclamationmark.circle.fill", red, 0xfdf5f7,
-                 delta(current?.failures.map { Double($0) }, previous?.failures.map { Double($0) }), current?.failureSeries?.map { Optional(Double($0)) } ?? [], scale: scale)
+                 delta(current?.failures.map { Double($0) }, previous?.failures.map { Double($0) }), current?.failureSeries?.map { Optional(Double($0)) } ?? [], scale: scale,
+                 short: abbreviated(current?.failures.map { Double($0) }))
             tile("API 费用", current?.estimatedCost.map { String(format: "$%.4f", $0) } ?? "—", "dollarsign", purple, 0xf9f5fe,
-                 delta(current?.estimatedCost, previous?.estimatedCost), current?.costSeries ?? [], scale: scale)
+                 delta(current?.estimatedCost, previous?.estimatedCost), current?.costSeries ?? [], scale: scale,
+                 short: abbreviated(current?.estimatedCost).map { "$" + $0 })
         }
     }
 
@@ -77,14 +80,14 @@ struct Summary: View {
     }
 
     private func tile(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ fill: UInt32,
-                      _ change: String, _ series: [Double?], scale: CGFloat) -> some View {
+                      _ change: String, _ series: [Double?], scale: CGFloat, short: String? = nil) -> some View {
         GeometryReader { box in
             let w = box.size.width
             HStack(spacing: w * 0.025) {
                 badge(icon, tint, min(w * 0.22, 20 * scale))
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(.system(size: 6.4 * scale, weight: .semibold)).foregroundStyle(muted).minimumScaleFactor(0.75)
-                    Text(value).font(.system(size: 10.5 * scale, weight: .bold)).minimumScaleFactor(0.55)
+                    fittingNumber(value, short: short).font(.system(size: 10.5 * scale, weight: .bold))
                     trendText(change, size: 5.6 * scale)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -134,74 +137,107 @@ struct Summary: View {
         }.padding(6 * scale).frame(maxWidth: .infinity, maxHeight: .infinity).background(panel)
     }
 
-    private func siteBalancePanel(short: Bool, maxRows: Int) -> some View {
-        let compact = family == .systemMedium
-        return VStack(alignment: .leading, spacing: short ? 1 : 3) {
-            heading("中转站余额", "building.2.fill")
+    private func siteBalancePanel(scale: CGFloat, maxRows: Int) -> some View {
+        VStack(alignment: .leading, spacing: 2 * scale) {
+            heading("中转站余额", "cube.fill", size: 7.4 * scale)
             if let balances = entry.snapshot?.siteBalances, !balances.isEmpty {
                 let rows = Array(balances.prefix(maxRows))
                 let maximum = rows.compactMap(\.totalBalance).max() ?? 0
-                VStack(spacing: compact ? 2 : 7) {
+                VStack(spacing: 1.5 * scale) {
                     ForEach(rows.indices, id: \.self) { index in
                         let row = rows[index]
                         let tint = [blue, purple, green, Color(rgb: 0x14a692)][index]
                         let value = row.totalBalance.map { String(format: "$%.2f", $0) } ?? "—"
                         let ratio = maximum > 0 ? max(0, (row.totalBalance ?? 0) / maximum) : 0
-                        HStack(spacing: 4) {
-                            Text(row.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(spacing: 1 * scale) {
+                            HStack(spacing: 3 * scale) {
+                                Text(row.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                fittingNumber(value, short: row.totalBalance.flatMap(DashboardLayout.abbreviated).map { "$" + $0 })
+                                    .fontWeight(.semibold).monospacedDigit()
+                                    .frame(maxWidth: 44 * scale, alignment: .trailing)
+                            }.font(.system(size: 6.5 * scale, weight: .medium))
                             GeometryReader { bounds in
                                 Capsule().fill(Color(rgb: 0xedeef3)).overlay(alignment: .leading) {
                                     Capsule().fill(tint.gradient).frame(width: bounds.size.width * CGFloat(ratio))
                                 }
-                            }.frame(width: compact ? 28 : 35, height: compact ? 3 : 5)
+                            }.frame(height: 2.8 * scale)
                                 .accessibilityHidden(true)
-                            Text(value).monospacedDigit().fontWeight(.semibold).lineLimit(1)
-                                .minimumScaleFactor(0.65)
-                                .frame(width: compact ? 42 : 54, alignment: .trailing)
                         }
-                        .font(.system(size: compact ? 8 : 10, weight: .medium))
+                        .frame(maxHeight: .infinity)
                         .accessibilityElement(children: .combine)
                     }
                 }.frame(maxHeight: .infinity, alignment: .center)
             } else {
                 unavailable(entry.snapshot?.siteBalances == nil ? "站点余额暂不可用" : "暂无中转站")
             }
-        }.padding(short ? 3 : 5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(panel)
+        }.padding(5 * scale).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(panel)
     }
 
-    private func footer(scale: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            foot("平均耗时", current?.averageLatency.map { number($0) + " ms" } ?? "—", "bolt.fill", green, delta(current?.averageLatency, previous?.averageLatency), scale: scale)
-            Divider().padding(.vertical, 4)
-            foot("输入 Tokens", number(current?.input), "arrow.down.to.line", purple, delta(current?.input, previous?.input), scale: scale)
-            Divider().padding(.vertical, 4)
-            foot("输出 Tokens", number(current?.output), "arrow.up.to.line", Color(rgb: 0x14a692), delta(current?.output, previous?.output), scale: scale)
-            Divider().padding(.vertical, 4)
-            foot("更新时间", entry.snapshot.flatMap { Snapshot.parseDate($0.generatedAt) }.map { clock($0) } ?? "—",
-                 "clock.fill", muted, entry.issue == nil && entry.snapshot != nil ? "● 自动刷新" : "—", scale: scale, status: true)
+    private func footer(scale: CGFloat, sideInset: CGFloat) -> some View {
+        GeometryReader { bounds in
+            let width = max(0, (bounds.size.width - sideInset * 2) / 4)
+            let latency = current?.averageLatency
+            HStack(spacing: 0) {
+                foot("平均耗时", latency.map { number($0) + " ms" } ?? "—", "bolt.fill", green,
+                     delta(latency, previous?.averageLatency), scale: scale, short: abbreviated(latency).map { $0 + " ms" })
+                    .frame(width: width).overlay(alignment: .trailing) { footerDivider }
+                foot("输入 Tokens", number(current?.input), "arrow.down.to.line", purple,
+                     delta(current?.input, previous?.input), scale: scale, short: abbreviated(current?.input))
+                    .frame(width: width).overlay(alignment: .trailing) { footerDivider }
+                foot("输出 Tokens", number(current?.output), "arrow.up.to.line", Color(rgb: 0x14a692),
+                     delta(current?.output, previous?.output), scale: scale, short: abbreviated(current?.output))
+                    .frame(width: width).overlay(alignment: .trailing) { footerDivider }
+                foot("更新时间", entry.snapshot.flatMap { Snapshot.parseDate($0.generatedAt) }.map { clock($0) } ?? "—",
+                     "clock.fill", muted, entry.issue == nil && entry.snapshot != nil ? "● 自动刷新" : "—", scale: scale, status: true)
+                    .frame(width: width)
+            }.padding(.horizontal, sideInset).frame(width: bounds.size.width, height: bounds.size.height)
         }.background(panel)
     }
 
-    private func foot(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ change: String, scale: CGFloat, status: Bool = false) -> some View {
-        HStack(spacing: 3 * scale) {
-            badge(icon, tint, 17 * scale)
-            VStack(alignment: .leading, spacing: scale) {
-                Text(title).font(.system(size: 6.2 * scale, weight: .semibold)).foregroundStyle(muted).minimumScaleFactor(0.75)
-                if status {
-                    footerValue(value, scale: scale)
-                    trendText(change, size: 5.4 * scale)
-                } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 2 * scale) {
-                        footerValue(value, scale: scale).layoutPriority(1)
-                        trendText(change, size: 5.2 * scale)
-                    }
-                }
-            }.lineLimit(1)
-        }.padding(.horizontal, 4 * scale).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    private var footerDivider: some View {
+        Rectangle().fill(Color(rgb: 0xe5eaf3)).frame(width: 0.5).padding(.vertical, 4)
     }
 
-    private func footerValue(_ value: String, scale: CGFloat) -> some View {
-        Text(value).font(.system(size: 8.9 * scale, weight: .bold)).minimumScaleFactor(0.6)
+    private func foot(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ change: String, scale: CGFloat, short: String? = nil, status: Bool = false) -> some View {
+        HStack(spacing: 2.5 * scale) {
+            badge(icon, tint, 15 * scale)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.system(size: 6.2 * scale, weight: .semibold)).foregroundStyle(muted).minimumScaleFactor(0.75)
+                if status {
+                    fittingNumber(value, short: nil).font(.system(size: 8.9 * scale, weight: .bold))
+                    trendText(change, size: 5.4 * scale)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        footerPair(value, change, scale: scale)
+                        if let short { footerPair(short, change, scale: scale) }
+                        VStack(alignment: .leading, spacing: 0) {
+                            fittingNumber(value, short: short).font(.system(size: 8.9 * scale, weight: .bold))
+                            trendText(change, size: 5.2 * scale)
+                        }
+                    }
+                }
+            }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.horizontal, 3 * scale).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("\(title)，\(value)，\(change)"))
+    }
+
+    private func footerPair(_ value: String, _ change: String, scale: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 2 * scale) {
+            Text(value).font(.system(size: 8.9 * scale, weight: .bold))
+            trendText(change, size: 5.2 * scale)
+        }.fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func fittingNumber(_ value: String, short: String?) -> some View {
+        ViewThatFits(in: .horizontal) {
+            Text(value).fixedSize(horizontal: true, vertical: false)
+            Text(short ?? value).minimumScaleFactor(0.6)
+        }.lineLimit(1).accessibilityLabel(Text(value))
+    }
+
+    private func abbreviated(_ value: Double?) -> String? {
+        value.flatMap(DashboardLayout.abbreviated)
     }
 
     private func badge(_ icon: String, _ tint: Color, _ size: CGFloat) -> some View {
