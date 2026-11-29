@@ -45,10 +45,11 @@ struct Snapshot: Codable {
                    estimatedCost: nil, costSeries: nil)
         }
 
-        static func make(_ logs: [Log], from: Date) -> Period {
-            var requests = Array(repeating: 0, count: 12)
+        static func make(_ logs: [Log], from: Date, to: Date) -> Period {
+            let bucketCount = max(1, Int(ceil(to.timeIntervalSince(from) / 3600)))
+            var requests = Array(repeating: 0, count: bucketCount)
             var failures = requests
-            var inputs = Array(repeating: 0.0, count: 12)
+            var inputs = Array(repeating: 0.0, count: bucketCount)
             var cache = inputs
             var costs = inputs
             var knownCosts = Array(repeating: true, count: requests.count)
@@ -56,10 +57,9 @@ struct Snapshot: Codable {
             var latency: [Double] = [], outputs: [Double] = [], allInputs: [Double] = []
             var completeStatus = true
             for log in logs {
-                guard let date = log.date else { continue }
+                guard let date = log.date, date >= from, date < to else { continue }
                 let seconds = date.timeIntervalSince(from)
-                guard seconds >= 0 && seconds < 3600 else { continue }
-                let index = Int(seconds / 300)
+                let index = Int(seconds / 3600)
                 requests[index] += 1
                 if let cost = log.estimatedCost, cost.isFinite { costs[index] += cost }
                 else { knownCosts[index] = false }
@@ -127,6 +127,17 @@ struct Snapshot: Codable {
     let historyLimited: Bool?
     let walletHistory: [BalancePoint]?
     let siteBalances: [SiteBalance]?
+    var dayStart: Date? = nil
+
+    static func dayCalendar(in timeZone: TimeZone) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return calendar
+    }
+
+    func isToday(at date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> Bool {
+        dayStart == Self.dayCalendar(in: timeZone).startOfDay(for: date)
+    }
 
     static func updatedBalanceHistory(_ history: [BalancePoint]?, point: BalancePoint) -> [BalancePoint] {
         var points = history ?? []

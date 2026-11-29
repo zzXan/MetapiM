@@ -15,7 +15,8 @@ enum WidgetNetwork {
     private struct Dashboard: Decodable { let totalBalance: Double }
     private struct LogPage: Decodable { let total: Int; let items: [Snapshot.Log] }
 
-    static func fetch(_ credentials: WidgetSession, now: Date = .now) async throws -> Snapshot {
+    static func fetch(_ credentials: WidgetSession, now: Date = .now,
+                      timeZone: TimeZone = .current) async throws -> Snapshot {
         guard let base = URL(string: credentials.server),
               ["https", "http"].contains(base.scheme ?? ""), base.host != nil,
               base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else { throw URLError(.badURL) }
@@ -42,23 +43,31 @@ enum WidgetNetwork {
         }
         let formatter = ISO8601DateFormatter()
         let end = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970))
-        let start = end.addingTimeInterval(-3600)
-        let earlier = start.addingTimeInterval(-3600)
+        let calendar = Snapshot.dayCalendar(in: timeZone)
+        let start = calendar.startOfDay(for: end)
+        guard let priorClock = calendar.date(byAdding: .day, value: -1, to: end) else { throw URLError(.cannotParseResponse) }
+        let earlier = calendar.startOfDay(for: priorClock)
         async let dashboard = get("api/stats/dashboard", query: [.init(name: "view", value: "summary")])
         async let sites = get("api/sites")
 
         // Read a bounded number of pages. Never present a partial page as a total.
         func period(_ from: Date, _ to: Date) async throws -> Snapshot.Period? {
+            guard from < to else { return Snapshot.Period.make([], from: from, to: to) }
             var logs: [Snapshot.Log] = []
             var ids = Set<Int>()
             let pageSize = 100
-            let maxRows = 3_000
+            let maxRows = 12_000
             var expectedTotal: Int?
             for offset in stride(from: 0, to: maxRows, by: pageSize) {
-                let response = try await get("api/stats/proxy-logs", query: [
+                let query: [URLQueryItem] = [
                     .init(name: "view", value: "query"), .init(name: "limit", value: String(pageSize)),
                     .init(name: "offset", value: String(offset)), .init(name: "from", value: formatter.string(from: from)),
-                    .init(name: "to", value: formatter.string(from: to))])
+                    .init(name: "to", value: formatter.string(from: to))]
+                let response: Data
+                do { response = try await get("api/stats/proxy-logs", query: query) }
+                catch let error as URLError where error.code != .cancelled && expectedTotal != nil {
+                    return expectedTotal.map(Snapshot.Period.countOnly)
+                }
                 let page = try JSONDecoder().decode(LogPage.self, from: response)
                 let total = page.total
                 let rows = page.items
@@ -69,21 +78,21 @@ enum WidgetNetwork {
                 for log in rows where ids.insert(log.id).inserted { logs.append(log) }
                 if offset + rows.count >= total {
                     guard logs.count == total, logs.allSatisfy({ $0.date.map { $0 >= from && $0 < to } ?? false }) else { return .countOnly(total) }
-                    return Snapshot.Period.make(logs, from: from)
+                    return Snapshot.Period.make(logs, from: from, to: to)
                 }
                 if rows.count < pageSize { return .countOnly(total) }
             }
             return nil
         }
         let current = try await period(start, end)
-        let previous = try? await period(earlier, start)
+        let previous = try? await period(earlier, min(priorClock, start))
         let balance = try JSONDecoder().decode(Dashboard.self, from: await dashboard).totalBalance
         let siteBalances = (try? JSONDecoder().decode([Snapshot.SiteBalance].self, from: await sites))
             .map(Snapshot.SiteBalance.top)
         return Snapshot(generatedAt: formatter.string(from: end), walletBalance: balance,
                         current: current, previous: previous,
                         historyLimited: current?.requestSeries.isEmpty ?? true, walletHistory: nil,
-                        siteBalances: siteBalances)
+                        siteBalances: siteBalances, dayStart: start)
     }
 
     @MainActor static func refresh(group: String) async throws {
@@ -101,7 +110,7 @@ enum WidgetNetwork {
         let saved = Snapshot(generatedAt: snapshot.generatedAt, walletBalance: snapshot.walletBalance,
                              current: snapshot.current, previous: snapshot.previous,
                              historyLimited: snapshot.historyLimited, walletHistory: history,
-                             siteBalances: snapshot.siteBalances)
+                             siteBalances: snapshot.siteBalances, dayStart: snapshot.dayStart)
         let data = try JSONEncoder().encode(saved)
         defaults.set(String(decoding: data, as: UTF8.self), forKey: "metapim.snapshot")
     }

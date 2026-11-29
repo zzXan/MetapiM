@@ -50,11 +50,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == 'api/stats/proxy-logs' and query.get('view') == ['query']:
             start = datetime.fromisoformat(query['from'][0])
             end = datetime.fromisoformat(query['to'][0])
-            if end - start != timedelta(hours=1) or query.get('limit') != ['100']:
+            if start.hour != 16 or end.hour != 11 or end - start != timedelta(hours=19) or query.get('limit') != ['100']:
                 violations.append('invalid time window or page size')
                 self.send_error(400)
                 return
-            if end.hour == 10:
+            if end.day == 26:
                 if mode == 'previous-failed':
                     self.send_error(503)
                     return
@@ -62,13 +62,13 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 offset = int(query['offset'][0])
                 seen[mode].add(offset)
-                total = 3001 if mode == 'capped' else (0 if mode == 'redirect' else 2751)
+                total = 12001 if mode == 'capped' else (0 if mode == 'redirect' else 2751)
                 shown_total = total - 1 if mode == 'inconsistent' and offset > 0 else total
                 items = []
                 for index in range(offset, min(offset + 100, total)):
                     items.append({
                         'id': total - index,
-                        'createdAt': (end - timedelta(seconds=index + 1)).astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S'),
+                        'createdAt': (start if index == total - 1 else end - timedelta(seconds=index + 1)).astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S'),
                         'status': 'failed' if index < 23 else 'success',
                         'downstreamKeyName': 'Agent Router' if index < 1890 else 'Moyuu' if index < 2553 else 'Xcode',
                         'latencyMs': 287, 'promptTokens': 100, 'completionTokens': 2,

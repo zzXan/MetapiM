@@ -7,20 +7,27 @@ struct WidgetNetworkTests {
         let token = "fixture-only"
         let now = Snapshot.parseDate("2026-11-27T11:00:00Z")!
         func fetch(_ mode: String) async throws -> Snapshot {
-            try await WidgetNetwork.fetch(WidgetSession(server: "\(root)/\(mode)", token: token), now: now)
+            try await WidgetNetwork.fetch(WidgetSession(server: "\(root)/\(mode)", token: token), now: now,
+                                          timeZone: TimeZone(secondsFromGMT: 8 * 3600)!)
         }
         let full = try await fetch("full")
         precondition(full.walletBalance == 128.5)
         precondition(full.current?.requests == 2751 && full.current?.failures == 23)
         precondition(full.current?.requestSeries.reduce(0, +) == 2751)
+        precondition(full.current?.requestSeries.count == 19 && full.current?.requestSeries.last == 2750)
+        precondition(full.dayStart == Snapshot.parseDate("2026-11-26T16:00:00Z"))
         precondition(full.siteBalances?.map(\.name) == ["Alpha", "Beta", "Gamma", "Delta"])
         precondition(full.siteBalances?.map(\.totalBalance) == [8.25, 0, -0.5, nil])
         let cached = try JSONEncoder().encode(full)
+        let restored = try JSONDecoder().decode(Snapshot.self, from: cached)
+        let localZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        precondition(restored.isToday(at: now, timeZone: localZone))
+        precondition(!restored.isToday(at: Snapshot.parseDate("2026-11-27T16:00:00Z")!, timeZone: localZone))
         precondition(!String(decoding: cached, as: UTF8.self).contains("fixture-secret"))
         precondition(full.current?.cacheRate == 0.9 && full.current?.output == 5502)
         precondition(full.previous?.requests == 0 && full.historyLimited != true)
         let capped = try await fetch("capped")
-        precondition(capped.current?.requests == 3001 && capped.current?.failures == nil && capped.historyLimited == true)
+        precondition(capped.current?.requests == 12001 && capped.current?.failures == nil && capped.historyLimited == true)
         precondition(capped.siteBalances?.isEmpty == true)
         let inconsistent = try await fetch("inconsistent")
         precondition(inconsistent.current?.requestSeries.isEmpty == true && inconsistent.historyLimited == true)

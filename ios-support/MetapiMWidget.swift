@@ -21,7 +21,7 @@ struct Provider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         Task {
             var entry = read()
-            let lastUpdate = entry.snapshot.flatMap { $0.walletBalance == nil ? nil : Snapshot.parseDate($0.generatedAt) }
+            let lastUpdate = entry.snapshot.flatMap { $0.isToday(at: entry.date) ? Snapshot.parseDate($0.generatedAt) : nil }
             if lastUpdate.map({ Date().timeIntervalSince($0) > 120 }) ?? true,
                let group = SharedGroup.resolve(), WidgetSession.read(group: group) != nil {
                 do {
@@ -29,7 +29,12 @@ struct Provider: TimelineProvider {
                     entry = read()
                 } catch { entry.issue = "刷新失败，保留上次数据" }
             }
-            completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(1800))))
+            let now = Date()
+            let midnight = Snapshot.dayCalendar(in: .current).dateInterval(of: .day, for: now)?.end
+            let next = min(now.addingTimeInterval(1800), midnight ?? .distantFuture)
+            var entries = [entry]
+            if let midnight, midnight == next { entries.append(Entry(date: midnight, snapshot: entry.snapshot)) }
+            completion(Timeline(entries: entries, policy: .after(next)))
         }
     }
     func read() -> Entry {
@@ -52,7 +57,7 @@ struct MetapiMWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "MetapiMWidget", provider: Provider()) { Summary(entry: $0) }
             .configurationDisplayName("MetapiM")
-            .description("API 费用、调用趋势与中转站余额")
+            .description("API费用、今日调用与中转站余额")
             .supportedFamilies([.systemMedium, .systemLarge])
             .contentMarginsDisabled()
     }

@@ -12,8 +12,9 @@ struct Summary: View {
     private let green = Color(rgb: 0x159353)
     private let red = Color(rgb: 0xdb475b)
     private let purple = Color(rgb: 0x8955de)
-    private var current: Snapshot.Period? { entry.snapshot?.current }
-    private var previous: Snapshot.Period? { entry.snapshot?.previous }
+    private var today: Snapshot? { entry.snapshot.flatMap { $0.isToday(at: entry.date) ? $0 : nil } }
+    private var current: Snapshot.Period? { today?.current }
+    private var previous: Snapshot.Period? { today?.previous }
 
     var body: some View {
         GeometryReader { geometry in
@@ -45,7 +46,7 @@ struct Summary: View {
 
     private func metrics(scale: CGFloat, gap: CGFloat) -> some View {
         HStack(spacing: gap) {
-            tile("总请求数", number(current.map { Double($0.requests) }), "iphone", blue, 0xf3f7fe,
+            tile("今日请求数", number(current.map { Double($0.requests) }), "iphone", blue, 0xf3f7fe,
                  delta(current.map { Double($0.requests) }, previous.map { Double($0.requests) }), current?.requestSeries.map { Optional(Double($0)) } ?? [], scale: scale,
                  short: abbreviated(current.map { Double($0.requests) }))
             tile("缓存命中率", percent(current?.cacheRate), "cylinder.split.1x2.fill", green, 0xf6f8f8,
@@ -53,7 +54,7 @@ struct Summary: View {
             tile("失败请求数", number(current?.failures.map { Double($0) }), "exclamationmark.circle.fill", red, 0xfdf5f7,
                  delta(current?.failures.map { Double($0) }, previous?.failures.map { Double($0) }), current?.failureSeries?.map { Optional(Double($0)) } ?? [], scale: scale,
                  short: abbreviated(current?.failures.map { Double($0) }))
-            tile("API 费用", current?.estimatedCost.map { String(format: "$%.4f", $0) } ?? "—", "dollarsign", purple, 0xf9f5fe,
+            tile("API费用", current?.estimatedCost.map { String(format: "$%.4f", $0) } ?? "—", "dollarsign", purple, 0xf9f5fe,
                  delta(current?.estimatedCost, previous?.estimatedCost), current?.costSeries ?? [], scale: scale,
                  short: abbreviated(current?.estimatedCost).map { "$" + $0 })
         }
@@ -94,8 +95,9 @@ struct Summary: View {
             .lineLimit(1).padding(.leading, w * 0.035).padding(.trailing, w * 0.28)
             .frame(width: w, height: box.size.height, alignment: .leading)
             .overlay(alignment: .bottomTrailing) {
-                if series.compactMap({ $0 }).count > 1 {
-                    graph(series, tint, grid: false)
+                let recent = Array(series.suffix(6))
+                if recent.contains(where: { $0 != nil }) {
+                    graph(recent, tint, grid: false)
                         .frame(width: w * 0.25, height: box.size.height * 0.32)
                         .padding(.trailing, w * 0.035).padding(.bottom, box.size.height * 0.17)
                         .accessibilityHidden(true)
@@ -108,8 +110,8 @@ struct Summary: View {
 
     private func chartPanel(scale: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 3 * scale) {
-            heading("最近调用情况", "chart.bar.fill", size: 7.4 * scale)
-            if let current, !current.requestSeries.isEmpty {
+            heading("今日调用情况", "chart.bar.fill", size: 7.4 * scale)
+            if let current, let start = today?.dayStart, !current.requestSeries.isEmpty {
                 let step = max(1, Int(ceil(Double(current.requestSeries.max() ?? 0) / 3)))
                 HStack(spacing: 3) {
                     VStack(spacing: 0) { ForEach([3, 2, 1, 0], id: \.self) { tick in
@@ -118,18 +120,22 @@ struct Summary: View {
                     } }.frame(width: 12 * scale, alignment: .trailing)
                     graph(current.requestSeries.map { Optional(Double($0)) }, blue, grid: true, ceiling: Double(step) * 3)
                 }
-                if let date = entry.snapshot.flatMap({ Snapshot.parseDate($0.generatedAt) }) {
-                    HStack(spacing: 1) {
-                        ForEach(0..<5) { index in
-                            if index > 0 { Spacer(minLength: 0) }
-                            numericText(clock(date.addingTimeInterval(Double(index - 4) * 900), seconds: false))
-                        }
-                    }.font(.system(size: 5.7 * scale)).foregroundStyle(muted).lineLimit(1).padding(.leading, 15 * scale)
-                }
+                hourAxis(start: start, count: current.requestSeries.count, scale: scale)
             } else {
-                unavailable(entry.snapshot?.historyLimited == true ? "近期日志未完整读取" : (entry.issue ?? "暂无数据"))
+                unavailable(today?.historyLimited == true ? "今日日志未完整读取" : (entry.issue ?? "暂无今日数据"))
             }
         }.padding(6 * scale).frame(maxWidth: .infinity, maxHeight: .infinity).background(panel)
+    }
+
+    private func hourAxis(start: Date, count: Int, scale: CGFloat) -> some View {
+        let tickCount = min(count, 5)
+        return HStack(spacing: 1) {
+            ForEach(0..<tickCount, id: \.self) { tick in
+                let index = Int((Double(tick * (count - 1)) / Double(max(1, tickCount - 1))).rounded())
+                if tick > 0 { Spacer(minLength: 0) }
+                numericText(clock(start.addingTimeInterval(Double(index) * 3600), seconds: false))
+            }
+        }.font(.system(size: 5.7 * scale)).foregroundStyle(muted).lineLimit(1).padding(.leading, 15 * scale)
     }
 
     private func siteBalancePanel(scale: CGFloat, maxRows: Int) -> some View {
@@ -176,10 +182,10 @@ struct Summary: View {
                 foot("平均耗时", latency.map { number($0) + " ms" } ?? "—", "bolt.fill", green,
                      delta(latency, previous?.averageLatency), scale: scale, short: abbreviated(latency).map { $0 + " ms" })
                     .frame(width: width).overlay(alignment: .trailing) { footerDivider }
-                foot("输入 Tokens", number(current?.input), "arrow.down.to.line", purple,
+                foot("输入Tokens", number(current?.input), "arrow.down.to.line", purple,
                      delta(current?.input, previous?.input), scale: scale, short: abbreviated(current?.input))
                     .frame(width: width).overlay(alignment: .trailing) { footerDivider }
-                foot("输出 Tokens", number(current?.output), "arrow.up.to.line", Color(rgb: 0x14a692),
+                foot("输出Tokens", number(current?.output), "arrow.up.to.line", Color(rgb: 0x14a692),
                      delta(current?.output, previous?.output), scale: scale, short: abbreviated(current?.output))
                     .frame(width: width).overlay(alignment: .trailing) { footerDivider }
                 foot("更新时间", entry.snapshot.flatMap { Snapshot.parseDate($0.generatedAt) }.map { clock($0) } ?? "—",
@@ -232,7 +238,7 @@ struct Summary: View {
     }
 
     private func numericText(_ value: String) -> Text {
-        Text(value).kerning(-0.15)
+        Text(value).kerning(-0.25)
     }
 
     private func abbreviated(_ value: Double?) -> String? {
@@ -287,7 +293,7 @@ struct Summary: View {
         Canvas { context, size in
             let bottom = max(1, size.height - 2)
             let recorded = values.compactMap { $0 }
-            guard values.count > 1, !recorded.isEmpty else { return }
+            guard !recorded.isEmpty else { return }
             let lower = grid ? 0 : (recorded.min() ?? 0)
             let span = max(0.00001, (ceiling ?? recorded.max() ?? 1) - lower)
             if grid {
@@ -305,20 +311,23 @@ struct Summary: View {
             for segment in values.indices.split(whereSeparator: { values[$0] == nil }) {
                 let points = segment.compactMap { index -> CGPoint? in
                     guard let value = values[index] else { return nil }
-                    return CGPoint(x: 2 + (size.width - 4) * CGFloat(index) / CGFloat(values.count - 1),
+                    return CGPoint(x: 2 + (size.width - 4) * CGFloat(index) / CGFloat(max(1, values.count - 1)),
                                    y: bottom - CGFloat((value - lower) / span) * (bottom - 2))
                 }
                 guard let first = points.first, let last = points.last else { continue }
                 var line = Path(); line.move(to: first)
-                for point in points.dropFirst() { line.addLine(to: point) }
+                for (left, right) in zip(points, points.dropFirst()) {
+                    let midX = (left.x + right.x) / 2
+                    line.addCurve(to: right, control1: CGPoint(x: midX, y: left.y), control2: CGPoint(x: midX, y: right.y))
+                }
                 if points.count > 1 {
                     var area = line
                     area.addLine(to: CGPoint(x: last.x, y: bottom)); area.addLine(to: CGPoint(x: first.x, y: bottom)); area.closeSubpath()
                     context.fill(area, with: .linearGradient(Gradient(colors: [tint.opacity(grid ? 0.22 : 0.12), tint.opacity(0.025)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: bottom)))
                 }
                 context.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: grid ? 1.35 : 0.9, lineCap: .round, lineJoin: .round))
-                if grid { for point in points {
-                    let radius: CGFloat = point == last ? 2.5 : 1.35
+                if grid || points.count == 1 { for point in points {
+                    let radius: CGFloat = !grid ? 1 : (point == last ? 2.5 : 1.35)
                     context.fill(Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)), with: .color(tint))
                 } }
             }
