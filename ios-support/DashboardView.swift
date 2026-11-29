@@ -108,17 +108,12 @@ struct Summary: View {
 
     private func chartPanel(scale: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 3 * scale) {
-            HStack(spacing: 3) {
-                heading("最近调用情况", "chart.bar.fill", size: 7.4 * scale)
-                Spacer(minLength: 0)
-                Text("最近 1 小时").font(.system(size: 6.5 * scale)).foregroundStyle(muted).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 5.5 * scale)).foregroundStyle(muted).accessibilityHidden(true)
-            }
+            heading("最近调用情况", "chart.bar.fill", size: 7.4 * scale)
             if let current, !current.requestSeries.isEmpty {
                 let step = max(1, Int(ceil(Double(current.requestSeries.max() ?? 0) / 3)))
                 HStack(spacing: 3) {
                     VStack(spacing: 0) { ForEach([3, 2, 1, 0], id: \.self) { tick in
-                        Text("\(tick * step)").font(.system(size: 5.6 * scale)).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.6)
+                        numericText(String(tick * step)).font(.system(size: 5.6 * scale)).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.6)
                         if tick > 0 { Spacer(minLength: 0) }
                     } }.frame(width: 12 * scale, alignment: .trailing)
                     graph(current.requestSeries.map { Optional(Double($0)) }, blue, grid: true, ceiling: Double(step) * 3)
@@ -127,7 +122,7 @@ struct Summary: View {
                     HStack(spacing: 1) {
                         ForEach(0..<5) { index in
                             if index > 0 { Spacer(minLength: 0) }
-                            Text(clock(date.addingTimeInterval(Double(index - 4) * 900), seconds: false))
+                            numericText(clock(date.addingTimeInterval(Double(index - 4) * 900), seconds: false))
                         }
                     }.font(.system(size: 5.7 * scale)).foregroundStyle(muted).lineLimit(1).padding(.leading, 15 * scale)
                 }
@@ -224,16 +219,20 @@ struct Summary: View {
 
     private func footerPair(_ value: String, _ change: String, scale: CGFloat) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 2 * scale) {
-            Text(value).font(.system(size: 8.9 * scale, weight: .bold))
+            numericText(value).font(.system(size: 8.9 * scale, weight: .bold))
             trendText(change, size: 5.2 * scale)
         }.fixedSize(horizontal: true, vertical: false)
     }
 
     private func fittingNumber(_ value: String, short: String?) -> some View {
         ViewThatFits(in: .horizontal) {
-            Text(value).fixedSize(horizontal: true, vertical: false)
-            Text(short ?? value).minimumScaleFactor(0.6)
+            numericText(value).fixedSize(horizontal: true, vertical: false)
+            numericText(short ?? value).minimumScaleFactor(0.6)
         }.lineLimit(1).accessibilityLabel(Text(value))
+    }
+
+    private func numericText(_ value: String) -> Text {
+        Text(value).kerning(-0.15)
     }
 
     private func abbreviated(_ value: Double?) -> String? {
@@ -259,7 +258,8 @@ struct Summary: View {
         Text(text).font(.system(size: 8)).foregroundStyle(muted).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private func trendText(_ value: String, size: CGFloat = 7) -> some View {
-        Text(value).font(.system(size: size, weight: .medium)).lineLimit(1).minimumScaleFactor(0.65)
+        let label = value.hasPrefix("●") ? Text(value) : numericText(value)
+        return label.font(.system(size: size, weight: .medium)).lineLimit(1).minimumScaleFactor(0.65)
             .foregroundStyle(value.hasPrefix("↓") ? red : (value.hasPrefix("↑") || value.hasPrefix("●") ? green : muted))
     }
     private func number(_ value: Double?) -> String { value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—" }
