@@ -19,9 +19,9 @@ struct Summary: View {
         GeometryReader { geometry in
             let compact = family == .systemMedium
             let inset: CGFloat = compact ? 9 : 12
-            let short = compact && geometry.size.height < 155
-            VStack(spacing: compact ? (short ? 4 : 5) : 8) {
-                header
+            let layout = DashboardLayout(height: geometry.size.height, compact: compact, hasNote: note != nil)
+            VStack(spacing: layout.gap) {
+                header(height: layout.header)
                 HStack(spacing: 4) {
                     tile("总请求数", number(current.map { Double($0.requests) }), "iphone", blue, 0xf2f7ff,
                          delta(current.map { Double($0.requests) }, previous.map { Double($0.requests) }), current?.requestSeries.map { Optional(Double($0)) } ?? [])
@@ -32,51 +32,58 @@ struct Summary: View {
                     tile("钱包余额", entry.snapshot?.walletBalance.map { String(format: "$%.2f", $0) } ?? "—", "dollarsign", purple, 0xf8f4ff,
                          delta(entry.snapshot?.walletBalance, entry.snapshot?.walletHistory?.dropLast().last?.balance),
                          entry.snapshot?.walletHistory?.map { Optional($0.balance) } ?? [])
-                }.frame(height: compact ? (short ? 36 : 42) : 67)
+                }.frame(height: layout.tiles)
                 HStack(spacing: 6) {
-                    chartPanel.frame(width: max(0, (geometry.size.width - inset * 2 - 6) * 0.49))
-                    siteBalancePanel.frame(maxWidth: .infinity)
-                }.frame(maxHeight: .infinity)
-                footer.frame(height: compact ? (short ? 25 : 29) : 50)
-                if !compact, let note = entry.issue ?? (entry.snapshot?.historyLimited == true ? "日志未完整读取，调用统计暂不可用" : nil) {
-                    Text(note).font(.system(size: 9)).foregroundStyle(muted).lineLimit(2)
+                    chartPanel(short: layout.shortPanels, showTimes: layout.panels >= 42)
+                        .frame(width: max(0, (geometry.size.width - inset * 2 - 6) * 0.49), height: layout.panels)
+                    siteBalancePanel(short: layout.shortPanels, maxRows: layout.balanceRows)
+                        .frame(maxWidth: .infinity).frame(height: layout.panels)
+                }
+                footer.frame(height: layout.footer)
+                if let note {
+                    Text(note).font(.system(size: 9)).foregroundStyle(muted).lineLimit(2).frame(height: layout.note)
                 }
             }
-            .padding(.horizontal, inset).padding(.vertical, compact ? 5 : 12)
+            .padding(.horizontal, inset).padding(.top, layout.top).padding(.bottom, layout.bottom)
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
         }
         .foregroundStyle(ink)
         .containerBackground(Color(rgb: 0xfcfcfd), for: .widget)
     }
 
-    private var header: some View {
+    private var note: String? {
+        guard family != .systemMedium else { return nil }
+        return entry.issue ?? (entry.snapshot?.historyLimited == true ? "日志未完整读取，调用统计暂不可用" : nil)
+    }
+
+    private func header(height: CGFloat) -> some View {
         HStack(spacing: 6) {
-            Text("M").font(.system(size: 18, weight: .black, design: .rounded)).italic()
+            Text("M").font(.system(size: height * 0.65, weight: .black, design: .rounded)).italic()
                 .foregroundStyle(LinearGradient(colors: [Color(rgb: 0x4ba1ff), blue], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: family == .systemMedium ? 21 : 27, height: family == .systemMedium ? 21 : 27)
+                .frame(width: height, height: height)
                 .background(Color(rgb: 0xe6efff), in: RoundedRectangle(cornerRadius: 5))
-            Text("MetapiM").font(.system(size: 17, weight: .bold))
+            Text("MetapiM").font(.system(size: family == .systemMedium ? 15 : 17, weight: .bold)).lineLimit(1)
             Spacer()
             Button(intent: RefreshMetapiWidgetIntent()) {
                 Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold))
-                    .frame(width: 34, height: family == .systemMedium ? 21 : 27).contentShape(Rectangle())
+                    .frame(width: 34, height: height).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("刷新小组件")
-        }
+        }.frame(height: height)
     }
 
     private func tile(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ fill: UInt32,
                       _ change: String, _ series: [Double?]) -> some View {
         let compact = family == .systemMedium
-        return VStack(alignment: .leading, spacing: compact ? 1 : 3) {
+        return VStack(alignment: .leading, spacing: compact ? 0 : 3) {
             HStack(spacing: 3) {
-                badge(icon, tint, compact ? 12 : 16)
+                badge(icon, tint, compact ? 10 : 16)
                 Text(title).font(.system(size: compact ? 8 : 9, weight: .medium))
                     .foregroundStyle(muted).minimumScaleFactor(0.8)
             }
-            Text(value).font(.system(size: compact ? 12 : 17, weight: .bold))
+            Text(value).font(.system(size: compact ? 11 : 17, weight: .bold))
                 .monospacedDigit().minimumScaleFactor(0.65)
             HStack(spacing: 2) {
-                trendText(change)
+                trendText(change).layoutPriority(1)
                 Spacer(minLength: 0)
                 if series.compactMap({ $0 }).count > 1 {
                     graph(series, tint, grid: false).frame(width: compact ? 17 : 23, height: compact ? 8 : 11)
@@ -89,25 +96,25 @@ struct Summary: View {
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(tint.opacity(0.1), lineWidth: 0.5))
     }
 
-    private var chartPanel: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                heading("最近调用情况", "chart.bar.fill")
+    private func chartPanel(short: Bool, showTimes: Bool) -> some View {
+        VStack(alignment: .leading, spacing: short ? 1 : 3) {
+            HStack(spacing: 3) {
+                heading(short ? "调用趋势" : "最近调用情况", "chart.bar.fill")
                 Spacer(minLength: 0)
-                Text("最近 1 小时").font(.system(size: 7)).foregroundStyle(muted)
+                Text("近 1 小时").font(.system(size: 7)).foregroundStyle(muted).lineLimit(1)
             }
             if let current, !current.requestSeries.isEmpty {
                 let step = max(1, Int(ceil(Double(current.requestSeries.max() ?? 0) / 3)))
                 HStack(spacing: 3) {
-                    VStack { ForEach([3, 2, 1, 0], id: \.self) { tick in
+                    VStack(spacing: 0) { ForEach(short ? [3, 0] : [3, 2, 1, 0], id: \.self) { tick in
                         Text("\(tick * step)").font(.system(size: 6)).foregroundStyle(muted)
                         if tick > 0 { Spacer(minLength: 0) }
                     } }.frame(width: 16, alignment: .trailing)
                     graph(current.requestSeries.map { Optional(Double($0)) }, blue, grid: true, ceiling: Double(step) * 3)
                 }
-                if let date = entry.snapshot.flatMap({ Snapshot.parseDate($0.generatedAt) }) {
-                    HStack {
-                        ForEach(0..<5) { index in
+                if showTimes, let date = entry.snapshot.flatMap({ Snapshot.parseDate($0.generatedAt) }) {
+                    HStack(spacing: 1) {
+                        ForEach(family == .systemMedium ? [0, 2, 4] : [0, 1, 2, 3, 4], id: \.self) { index in
                             if index > 0 { Spacer(minLength: 0) }
                             Text(clock(date.addingTimeInterval(Double(index - 4) * 900), seconds: false))
                         }
@@ -116,15 +123,15 @@ struct Summary: View {
             } else {
                 unavailable(entry.snapshot?.historyLimited == true ? "近期日志未完整读取" : (entry.issue ?? "暂无数据"))
             }
-        }.padding(5).frame(maxWidth: .infinity, maxHeight: .infinity).background(panel)
+        }.padding(short ? 3 : 5).frame(maxWidth: .infinity, maxHeight: .infinity).background(panel)
     }
 
-    private var siteBalancePanel: some View {
+    private func siteBalancePanel(short: Bool, maxRows: Int) -> some View {
         let compact = family == .systemMedium
-        return VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: short ? 1 : 3) {
             heading("中转站余额", "building.2.fill")
             if let balances = entry.snapshot?.siteBalances, !balances.isEmpty {
-                let rows = Array(balances.prefix(compact ? 3 : 4))
+                let rows = Array(balances.prefix(maxRows))
                 let maximum = rows.compactMap(\.totalBalance).max() ?? 0
                 VStack(spacing: compact ? 2 : 7) {
                     ForEach(rows.indices, id: \.self) { index in
@@ -151,7 +158,7 @@ struct Summary: View {
             } else {
                 unavailable(entry.snapshot?.siteBalances == nil ? "站点余额暂不可用" : "暂无中转站")
             }
-        }.padding(5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(panel)
+        }.padding(short ? 3 : 5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(panel)
     }
 
     private var footer: some View {
@@ -169,13 +176,13 @@ struct Summary: View {
 
     private func foot(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ change: String) -> some View {
         HStack(spacing: 3) {
-            badge(icon, tint, family == .systemMedium ? 13 : 18)
+            if family != .systemMedium { badge(icon, tint, 18) }
             VStack(alignment: .leading, spacing: 0) {
                 Text(title).font(.system(size: 8)).foregroundStyle(muted).minimumScaleFactor(0.75)
-                Text(value).font(.system(size: 10, weight: .bold)).monospacedDigit().minimumScaleFactor(0.55)
+                Text(value).font(.system(size: 10, weight: .bold)).monospacedDigit().minimumScaleFactor(0.7)
                 trendText(change)
             }.lineLimit(1)
-        }.padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.horizontal, 5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     private func badge(_ icon: String, _ tint: Color, _ size: CGFloat) -> some View {
@@ -197,7 +204,7 @@ struct Summary: View {
         Text(text).font(.system(size: 8)).foregroundStyle(muted).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private func trendText(_ value: String) -> some View {
-        Text(value).font(.system(size: 6, weight: .medium))
+        Text(value).font(.system(size: 7, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
             .foregroundStyle(value.hasPrefix("↓") ? red : (value.hasPrefix("↑") || value.hasPrefix("●") ? green : muted))
     }
     private func number(_ value: Double?) -> String { value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—" }
