@@ -10,7 +10,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 seen = defaultdict(set)
+summary_windows = defaultdict(list)
 violations = []
+TODAY_START = datetime(2026, 11, 26, 16, tzinfo=timezone.utc)
+HISTORICAL_WINDOWS = {
+    (TODAY_START - timedelta(days=offset), TODAY_START - timedelta(days=offset - 1))
+    for offset in range(1, 7)
+}
+PARTIAL_WINDOWS = {
+    (start, start + timedelta(hours=19))
+    for start in (TODAY_START - timedelta(days=1), TODAY_START)
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -51,17 +61,22 @@ class Handler(BaseHTTPRequestHandler):
             start = datetime.fromisoformat(query['from'][0])
             end = datetime.fromisoformat(query['to'][0])
             meta = query['view'] == ['meta']
-            historical = meta and start.day in range(22, 26) and end - start == timedelta(days=1) and start.hour == 16
-            if not historical and (start.hour != 16 or end.hour != 11 or end - start != timedelta(hours=19) or (not meta and query.get('limit') != ['100'])):
+            window = (start, end)
+            historical = meta and window in HISTORICAL_WINDOWS
+            daily = window in PARTIAL_WINDOWS
+            if not historical and (not daily or (not meta and query.get('limit') != ['100'])):
                 violations.append('invalid time window or page size')
                 self.send_error(400)
                 return
             if meta:
-                if mode == 'legacy' or (mode == 'previous-failed' and end.day == 26) or (historical and start.day == 24):
+                summary_windows[mode].append(window)
+                if mode == 'legacy' or (mode == 'previous-failed' and not historical and end.day == 26) or (historical and start.day == 24):
                     self.send_error(404)
                     return
-                cost = 0.5 if end.day == 26 else (0 if mode == 'zero-cost' else 1.234567)
+                cost = (0.9 if historical else 0.5) if end.day == 26 else (0 if mode == 'zero-cost' else 1.234567)
                 total, success = ((0, 0) if start.day == 23 else (100, 90)) if historical else ((1, 1) if end.day == 26 else (2800, 2660))
+                if historical and start.day in (20, 21):
+                    total, success = (120, 90) if start.day == 20 else (121, 90)
                 payload = {'summary': {'totalCost': 0 if total == 0 else cost, 'totalCount': total, 'successCount': success, 'failedCount': total - success}}
             elif end.day == 26:
                 if mode == 'previous-failed':
@@ -108,5 +123,9 @@ if __name__ == '__main__':
             server.shutdown()
         worker.join()
     assert not violations, violations
+    expected = HISTORICAL_WINDOWS | PARTIAL_WINDOWS
+    actual = summary_windows['full']
+    assert set(actual) == expected, f'rolling seven days missing windows: {sorted(expected - set(actual))}'
+    assert len(actual) == len(expected), f'duplicate summary windows: {actual}'
     assert seen['full'] == set(range(0, 2751, 100)), seen
     assert seen['capped'] == {0}, seen

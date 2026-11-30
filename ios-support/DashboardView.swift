@@ -45,22 +45,22 @@ struct Summary: View {
     }
 
     private func metrics(scale: CGFloat, gap: CGFloat) -> some View {
-        let week = today?.week ?? []
+        let recentDays = today?.recentDays ?? []
         let requests = (current?.dailySummary?.requests ?? current?.requests).map { Double($0) }
         let priorRequests = (previous?.dailySummary?.requests ?? previous?.requests).map { Double($0) }
         let failures = (current?.dailySummary?.failures ?? current?.failures).map { Double($0) }
         let priorFailures = (previous?.dailySummary?.failures ?? previous?.failures).map { Double($0) }
         return HStack(spacing: gap) {
             tile("今日请求数", number(requests), "iphone", blue, 0xf3f7fe,
-                 delta(requests, priorRequests), week.map { $0?.requests.map { Double($0) } }, scale: scale,
+                 delta(requests, priorRequests), recentDays.map { $0?.requests.map { Double($0) } }, scale: scale,
                  short: abbreviated(requests))
             tile("今日成功率", percent(current?.successRate), "checkmark.circle.fill", green, 0xf6f8f8,
-                 rateDelta(current?.successRate, previous?.successRate), week.map { $0?.successRate }, scale: scale)
+                 rateDelta(current?.successRate, previous?.successRate), recentDays.map { $0?.successRate }, scale: scale)
             tile("失败请求数", number(failures), "exclamationmark.circle.fill", red, 0xfdf5f7,
-                 delta(failures, priorFailures), week.map { $0?.failures.map { Double($0) } }, scale: scale,
+                 delta(failures, priorFailures), recentDays.map { $0?.failures.map { Double($0) } }, scale: scale,
                  short: abbreviated(failures))
             tile("今日调用费用", current?.estimatedCost.map { String(format: "$%.4f", $0) } ?? "—", "dollarsign", purple, 0xf9f5fe,
-                 delta(current?.estimatedCost, previous?.estimatedCost), week.map { $0?.cost }, scale: scale,
+                 delta(current?.estimatedCost, previous?.estimatedCost), recentDays.map { $0?.cost }, scale: scale,
                  short: abbreviated(current?.estimatedCost).map { "$" + $0 })
         }
     }

@@ -14,9 +14,10 @@ struct WidgetNetworkTests {
         precondition(full.walletBalance == 128.5)
         precondition(full.current?.requests == 2751 && full.current?.failures == 23)
         precondition(full.current?.successRate == 0.95)
-        precondition(full.week?.map { $0?.requests } == [100, 0, nil, 100, 2800, nil, nil])
-        precondition(full.week?[0]?.successRate == 0.9 && full.week?[1]?.successRate == nil)
-        precondition(full.week?[4]?.cost == 1.234567)
+        precondition(full.recentDays?.map { $0?.requests } == [120, 121, 100, 0, nil, 100, 2800])
+        precondition(full.recentDays?.map { $0?.failures } == [30, 31, 10, 0, nil, 10, 140])
+        precondition(full.recentDays?[0]?.successRate == 0.75 && full.recentDays?[3]?.successRate == nil)
+        precondition(full.recentDays?.map { $0?.cost } == [1.234567, 1.234567, 1.234567, 0, nil, 0.9, 1.234567])
         precondition(full.current?.estimatedCost == 1.234567 && full.previous?.estimatedCost == 0.5)
         precondition(full.current?.requestSeries.reduce(0, +) == 2751)
         precondition(full.current?.requestSeries.count == 19 && full.current?.requestSeries.last == 2750)
@@ -25,7 +26,12 @@ struct WidgetNetworkTests {
         precondition(full.siteBalances?.map(\.totalBalance) == [8.25, 0, -0.5, nil])
         let cached = try JSONEncoder().encode(full)
         let restored = try JSONDecoder().decode(Snapshot.self, from: cached)
-        precondition(restored.week?.count == 7 && restored.week?[4]?.requests == 2800)
+        precondition(restored.recentDays?.count == 7 && restored.recentDays?[6]?.requests == 2800)
+        var oldCache = try JSONSerialization.jsonObject(with: cached) as! [String: Any]
+        oldCache["week"] = oldCache.removeValue(forKey: "recentDays")
+        let oldCacheData = try JSONSerialization.data(withJSONObject: oldCache)
+        let upgraded = try JSONDecoder().decode(Snapshot.self, from: oldCacheData)
+        precondition(upgraded.recentDays == nil && upgraded.current?.requests == full.current?.requests)
         let localZone = TimeZone(secondsFromGMT: 8 * 3600)!
         precondition(restored.isToday(at: now, timeZone: localZone))
         precondition(!restored.isToday(at: Snapshot.parseDate("2026-11-27T16:00:00Z")!, timeZone: localZone))
@@ -50,6 +56,6 @@ struct WidgetNetworkTests {
             _ = try await fetch("redirect")
             fatalError("redirect unexpectedly succeeded")
         } catch let error as URLError where error.code == .badServerResponse { }
-        print("PASS: 2,751-call pagination, exact balance and aggregates, incomplete data, previous-window failure, no redirects")
+        print("PASS: rolling seven days, same-clock comparison, 2,751-call pagination, balance, incomplete data, no redirects")
     }
 }

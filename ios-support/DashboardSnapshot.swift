@@ -150,12 +150,11 @@ struct Snapshot: Codable {
     let walletHistory: [BalancePoint]?
     let siteBalances: [SiteBalance]?
     var dayStart: Date? = nil
-    var week: [DailySummary?]? = nil
+    var recentDays: [DailySummary?]? = nil
 
     static func dayCalendar(in timeZone: TimeZone) -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        calendar.firstWeekday = 2
         return calendar
     }
 
