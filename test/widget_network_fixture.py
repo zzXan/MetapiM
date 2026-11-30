@@ -51,6 +51,22 @@ class Handler(BaseHTTPRequestHandler):
             start = datetime.fromisoformat(query['from'][0])
             end = datetime.fromisoformat(query['to'][0])
             meta = query['view'] == ['meta']
+            if not meta and query.get('limit') == ['1']:
+                windows = {
+                    ('2026-11-22T16:00:00Z', '2026-11-27T11:00:00Z'): 4000,
+                    ('2026-11-15T16:00:00Z', '2026-11-20T11:00:00Z'): 3000,
+                }
+                total = windows.get((query['from'][0], query['to'][0]))
+                if total is None or query.get('offset') != ['0']:
+                    violations.append('invalid weekly count window')
+                    self.send_error(400)
+                    return
+                data = json.dumps({'total': total, 'items': []}).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if start.hour != 16 or end.hour != 11 or end - start != timedelta(hours=19) or (not meta and query.get('limit') != ['100']):
                 violations.append('invalid time window or page size')
                 self.send_error(400)

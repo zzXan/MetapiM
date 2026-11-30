@@ -52,6 +52,9 @@ enum WidgetNetwork {
         guard let priorClock = calendar.date(byAdding: .day, value: -1, to: end) else { throw URLError(.cannotParseResponse) }
         let earlier = calendar.startOfDay(for: priorClock)
         let priorEnd = min(priorClock, start)
+        guard let week = calendar.dateInterval(of: .weekOfYear, for: end),
+              let priorWeekEnd = calendar.date(byAdding: .day, value: -7, to: end),
+              let priorWeek = calendar.dateInterval(of: .weekOfYear, for: priorWeekEnd) else { throw URLError(.cannotParseResponse) }
         async let dashboard = get("api/stats/dashboard", query: [.init(name: "view", value: "summary")])
         async let sites = get("api/sites")
 
@@ -70,8 +73,9 @@ enum WidgetNetwork {
         }
 
         // Read a bounded number of pages. Never present a partial page as a total.
-        func period(_ from: Date, _ to: Date) async throws -> Snapshot.Period? {
+        @Sendable func period(_ from: Date, _ to: Date) async throws -> Snapshot.Period? {
             guard from < to else { return Snapshot.Period.make([], from: from, to: to) }
+            let formatter = ISO8601DateFormatter()
             var logs: [Snapshot.Log] = []
             var ids = Set<Int>()
             let pageSize = 100
@@ -103,10 +107,26 @@ enum WidgetNetwork {
             }
             return nil
         }
+        @Sendable func requestCount(_ from: Date, _ to: Date) async -> Int? {
+            guard from < to else { return 0 }
+            struct Count: Decodable { let total: Int }
+            let formatter = ISO8601DateFormatter()
+            let query: [URLQueryItem] = [
+                .init(name: "view", value: "query"), .init(name: "limit", value: "1"),
+                .init(name: "offset", value: "0"), .init(name: "from", value: formatter.string(from: from)),
+                .init(name: "to", value: formatter.string(from: to)),
+            ]
+            guard let data = try? await get("api/stats/proxy-logs", query: query),
+                  let count = (try? JSONDecoder().decode(Count.self, from: data))?.total, count >= 0 else { return nil }
+            return count
+        }
         async let todayCost = totalCost(start, end)
         async let yesterdayCost = totalCost(earlier, priorEnd)
+        async let thisWeek = requestCount(week.start, end)
+        async let lastWeek = requestCount(priorWeek.start, priorWeekEnd)
+        async let yesterday = try? period(earlier, priorEnd)
         var current = try await period(start, end)
-        var previous = try? await period(earlier, priorEnd)
+        var previous = await yesterday
         // The server summary covers the entire window independently of log pagination.
         if let cost = await todayCost { current?.estimatedCost = cost }
         if let cost = await yesterdayCost { previous?.estimatedCost = cost }
@@ -116,7 +136,8 @@ enum WidgetNetwork {
         return Snapshot(generatedAt: formatter.string(from: end), walletBalance: balance,
                         current: current, previous: previous,
                         historyLimited: current?.requestSeries.isEmpty ?? true, walletHistory: nil,
-                        siteBalances: siteBalances, dayStart: start)
+                        siteBalances: siteBalances, dayStart: start, weekStart: week.start,
+                        weekRequests: await thisWeek, priorWeekRequests: await lastWeek)
     }
 
     @MainActor static func refresh(group: String) async throws {
@@ -134,7 +155,8 @@ enum WidgetNetwork {
         let saved = Snapshot(generatedAt: snapshot.generatedAt, walletBalance: snapshot.walletBalance,
                              current: snapshot.current, previous: snapshot.previous,
                              historyLimited: snapshot.historyLimited, walletHistory: history,
-                             siteBalances: snapshot.siteBalances, dayStart: snapshot.dayStart)
+                             siteBalances: snapshot.siteBalances, dayStart: snapshot.dayStart, weekStart: snapshot.weekStart,
+                             weekRequests: snapshot.weekRequests, priorWeekRequests: snapshot.priorWeekRequests)
         let data = try JSONEncoder().encode(saved)
         defaults.set(String(decoding: data, as: UTF8.self), forKey: "metapim.snapshot")
     }

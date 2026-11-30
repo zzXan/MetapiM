@@ -128,15 +128,24 @@ struct Snapshot: Codable {
     let walletHistory: [BalancePoint]?
     let siteBalances: [SiteBalance]?
     var dayStart: Date? = nil
+    var weekStart: Date? = nil
+    var weekRequests: Int? = nil
+    var priorWeekRequests: Int? = nil
 
     static func dayCalendar(in timeZone: TimeZone) -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
+        calendar.firstWeekday = 2
         return calendar
     }
 
     func isToday(at date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> Bool {
         dayStart == Self.dayCalendar(in: timeZone).startOfDay(for: date)
+    }
+
+    func isThisWeek(at date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> Bool {
+        guard let weekStart else { return false }
+        return weekStart == Self.dayCalendar(in: timeZone).dateInterval(of: .weekOfYear, for: date)?.start
     }
 
     static func updatedBalanceHistory(_ history: [BalancePoint]?, point: BalancePoint) -> [BalancePoint] {

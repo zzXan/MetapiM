@@ -45,10 +45,13 @@ struct Summary: View {
     }
 
     private func metrics(scale: CGFloat, gap: CGFloat) -> some View {
-        HStack(spacing: gap) {
-            tile("今日请求数", number(current.map { Double($0.requests) }), "iphone", blue, 0xf3f7fe,
-                 delta(current.map { Double($0.requests) }, previous.map { Double($0.requests) }), current?.requestSeries.map { Optional(Double($0)) } ?? [], scale: scale,
-                 short: abbreviated(current.map { Double($0.requests) }))
+        let weekly = entry.snapshot.flatMap { $0.isThisWeek(at: entry.date) ? $0 : nil }
+        let weekRequests = weekly?.weekRequests.map { Double($0) }
+        let priorWeekRequests = weekly?.priorWeekRequests.map { Double($0) }
+        return HStack(spacing: gap) {
+            tile("本周请求数", number(weekRequests), "iphone", blue, 0xf3f7fe,
+                 delta(weekRequests, priorWeekRequests), current?.requestSeries.map { Optional(Double($0)) } ?? [],
+                 scale: scale, short: abbreviated(weekRequests))
             tile("缓存命中率", percent(current?.cacheRate), "cylinder.split.1x2.fill", green, 0xf6f8f8,
                  rateDelta(current?.cacheRate, previous?.cacheRate), current?.cacheSeries ?? [], scale: scale)
             tile("失败请求数", number(current?.failures.map { Double($0) }), "exclamationmark.circle.fill", red, 0xfdf5f7,
@@ -179,8 +182,8 @@ struct Summary: View {
             let width = max(0, (bounds.size.width - sideInset * 2) / 4)
             let latency = current?.averageLatency
             HStack(spacing: 0) {
-                foot("平均耗时", latency.map { number($0) + " ms" } ?? "—", "bolt.fill", green,
-                     delta(latency, previous?.averageLatency), scale: scale, short: abbreviated(latency).map { $0 + " ms" })
+                foot("平均耗时", latency.map { number($0) + "ms" } ?? "—", "bolt.fill", green,
+                     delta(latency, previous?.averageLatency), scale: scale, short: abbreviated(latency).map { $0 + "ms" })
                     .frame(width: width).overlay(alignment: .trailing) { footerDivider }
                 foot("输入Tokens", number(current?.input), "arrow.down.to.line", purple,
                      delta(current?.input, previous?.input), scale: scale, short: abbreviated(current?.input))
@@ -189,7 +192,7 @@ struct Summary: View {
                      delta(current?.output, previous?.output), scale: scale, short: abbreviated(current?.output))
                     .frame(width: width).overlay(alignment: .trailing) { footerDivider }
                 foot("更新时间", entry.snapshot.flatMap { Snapshot.parseDate($0.generatedAt) }.map { clock($0) } ?? "—",
-                     "clock.fill", muted, entry.issue == nil && entry.snapshot != nil ? "● 自动刷新" : "—", scale: scale, status: true)
+                     "clock.fill", muted, entry.issue == nil && entry.snapshot != nil ? "● 自动刷新" : "—", scale: scale)
                     .frame(width: width)
             }.padding(.horizontal, sideInset).frame(width: bounds.size.width, height: bounds.size.height)
         }.background(panel)
@@ -199,35 +202,17 @@ struct Summary: View {
         Rectangle().fill(Color(rgb: 0xe5eaf3)).frame(width: 0.5).padding(.vertical, 4)
     }
 
-    private func foot(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ change: String, scale: CGFloat, short: String? = nil, status: Bool = false) -> some View {
+    private func foot(_ title: String, _ value: String, _ icon: String, _ tint: Color, _ change: String, scale: CGFloat, short: String? = nil) -> some View {
         HStack(spacing: 2.5 * scale) {
             badge(icon, tint, 15 * scale)
             VStack(alignment: .leading, spacing: 0) {
                 Text(title).font(.system(size: 6.2 * scale, weight: .semibold)).foregroundStyle(muted).minimumScaleFactor(0.75)
-                if status {
-                    fittingNumber(value, short: nil).font(.system(size: 8.9 * scale, weight: .bold))
-                    trendText(change, size: 5.4 * scale)
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        footerPair(value, change, scale: scale)
-                        if let short { footerPair(short, change, scale: scale) }
-                        VStack(alignment: .leading, spacing: 0) {
-                            fittingNumber(value, short: short).font(.system(size: 8.9 * scale, weight: .bold))
-                            trendText(change, size: 5.2 * scale)
-                        }
-                    }
-                }
+                fittingNumber(value, short: short).font(.system(size: 8.9 * scale, weight: .bold))
+                trendText(change, size: 5.2 * scale)
             }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.horizontal, 3 * scale).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("\(title)，\(value)，\(change)"))
-    }
-
-    private func footerPair(_ value: String, _ change: String, scale: CGFloat) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 2 * scale) {
-            numericText(value).font(.system(size: 8.9 * scale, weight: .bold))
-            trendText(change, size: 5.2 * scale)
-        }.fixedSize(horizontal: true, vertical: false)
     }
 
     private func fittingNumber(_ value: String, short: String?) -> some View {
@@ -277,11 +262,11 @@ struct Summary: View {
         return formatter.string(from: date)
     }
     private func delta(_ value: Double?, _ previous: Double?) -> String {
-        guard let value, let previous, previous > 0 else { return "—" }
-        return change((value - previous) / previous * 100, unit: "%")
+        DashboardLayout.relativeChange(value, previous)
     }
     private func rateDelta(_ value: Double?, _ previous: Double?) -> String {
-        guard let value, let previous else { return "—" }
+        guard let value else { return "—" }
+        guard let previous else { return "无同期数据" }
         return change((value - previous) * 100, unit: "pp")
     }
     private func change(_ value: Double, unit: String) -> String {
@@ -291,7 +276,8 @@ struct Summary: View {
 
     private func graph(_ values: [Double?], _ tint: Color, grid: Bool, ceiling: Double? = nil) -> some View {
         Canvas { context, size in
-            let bottom = max(1, size.height - 2)
+            let inset: CGFloat = grid ? 3 : 2
+            let bottom = max(inset, size.height - inset)
             let recorded = values.compactMap { $0 }
             guard !recorded.isEmpty else { return }
             let lower = grid ? 0 : (recorded.min() ?? 0)
@@ -299,20 +285,20 @@ struct Summary: View {
             if grid {
                 var guides = Path()
                 for index in 0...3 {
-                    let y = 2 + (bottom - 2) * CGFloat(index) / 3
+                    let y = inset + (bottom - inset) * CGFloat(index) / 3
                     guides.move(to: CGPoint(x: 0, y: y)); guides.addLine(to: CGPoint(x: size.width, y: y))
                 }
                 for index in 0...4 {
-                    let x = 2 + (size.width - 4) * CGFloat(index) / 4
-                    guides.move(to: CGPoint(x: x, y: 2)); guides.addLine(to: CGPoint(x: x, y: bottom))
+                    let x = inset + max(0, size.width - 2 * inset) * CGFloat(index) / 4
+                    guides.move(to: CGPoint(x: x, y: inset)); guides.addLine(to: CGPoint(x: x, y: bottom))
                 }
                 context.stroke(guides, with: .color(Color(rgb: 0xe9eaf0)), lineWidth: 0.5)
             }
             for segment in values.indices.split(whereSeparator: { values[$0] == nil }) {
                 let points = segment.compactMap { index -> CGPoint? in
                     guard let value = values[index] else { return nil }
-                    return CGPoint(x: 2 + (size.width - 4) * CGFloat(index) / CGFloat(max(1, values.count - 1)),
-                                   y: bottom - CGFloat((value - lower) / span) * (bottom - 2))
+                    return CGPoint(x: inset + max(0, size.width - 2 * inset) * CGFloat(index) / CGFloat(max(1, values.count - 1)),
+                                   y: bottom - CGFloat((value - lower) / span) * (bottom - inset))
                 }
                 guard let first = points.first, let last = points.last else { continue }
                 var line = Path(); line.move(to: first)
@@ -326,10 +312,10 @@ struct Summary: View {
                     context.fill(area, with: .linearGradient(Gradient(colors: [tint.opacity(grid ? 0.22 : 0.12), tint.opacity(0.025)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: bottom)))
                 }
                 context.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: grid ? 1.35 : 0.9, lineCap: .round, lineJoin: .round))
-                if grid || points.count == 1 { for point in points {
-                    let radius: CGFloat = !grid ? 1 : (point == last ? 2.5 : 1.35)
-                    context.fill(Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)), with: .color(tint))
-                } }
+                if (grid && segment.last == values.indices.last) || (!grid && points.count == 1) {
+                    let radius: CGFloat = grid ? 2.5 : 1
+                    context.fill(Path(ellipseIn: CGRect(x: last.x - radius, y: last.y - radius, width: radius * 2, height: radius * 2)), with: .color(tint))
+                }
             }
         }
     }
