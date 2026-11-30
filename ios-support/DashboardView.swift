@@ -157,7 +157,7 @@ struct Summary: View {
                         VStack(spacing: 1 * scale) {
                             HStack(spacing: 3 * scale) {
                                 Text(row.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                                fittingNumber(value, short: row.totalBalance.flatMap(DashboardLayout.abbreviated).map { "$" + $0 })
+                                fittingNumber(value, short: abbreviated(row.totalBalance).map { "$" + $0 })
                                     .fontWeight(.semibold).monospacedDigit()
                                     .frame(maxWidth: 44 * scale, alignment: .trailing)
                             }.font(.system(size: 6.5 * scale, weight: .medium))
