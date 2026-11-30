@@ -15,23 +15,29 @@ struct DashboardLayout {
     var footerSideInset: CGFloat { compact ? 6 : 4 }
     var balanceRows: Int { panels < 36 ? 1 : (panels < 42 ? 2 : (compact ? 3 : 4)) }
 
+    static func callCost(_ dollars: Double?) -> String {
+        guard let dollars, dollars.isFinite else { return "—" }
+        return String(format: "$%.2f", dollars)
+    }
+
     static func latency(_ milliseconds: Double?) -> String {
         guard let milliseconds, milliseconds.isFinite, milliseconds >= 0 else { return "—" }
         if milliseconds <= 1_000 { return String(format: "%.0fms", milliseconds) }
         return (milliseconds / 1_000).formatted(.number.grouping(.never).precision(.fractionLength(0...2))) + "s"
     }
 
-    static func abbreviated(_ value: Double) -> String? {
+    static func abbreviated(_ value: Double, asCallCost: Bool = false) -> String? {
         guard value.isFinite, abs(value) >= 1_000 else { return nil }
         let units = ["K", "M", "B", "T"]
         var scaled = value / 1_000
         var index = 0
         // Promote values that would round up to 1000 of the current unit.
-        while index < units.count - 1 && abs(scaled) >= 999.95 {
+        let promotionThreshold = asCallCost ? 999.995 : 999.95
+        while index < units.count - 1 && abs(scaled) >= promotionThreshold {
             scaled /= 1_000
             index += 1
         }
-        let formatted = scaled.formatted(.number.grouping(.never).precision(.fractionLength(0...1)))
+        let formatted = asCallCost ? callCost(scaled) : scaled.formatted(.number.grouping(.never).precision(.fractionLength(0...1)))
         return formatted + units[index]
     }
 

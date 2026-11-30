@@ -59,9 +59,9 @@ struct Summary: View {
             tile("失败请求数", number(failures), "exclamationmark.circle.fill", red, 0xfdf5f7,
                  delta(failures, priorFailures), recentDays.map { $0?.failures.map { Double($0) } }, scale: scale,
                  short: abbreviated(failures))
-            tile("今日调用费用", current?.estimatedCost.map { String(format: "$%.4f", $0) } ?? "—", "dollarsign", purple, 0xf9f5fe,
+            tile("今日调用费用", DashboardLayout.callCost(current?.estimatedCost), "dollarsign", purple, 0xf9f5fe,
                  delta(current?.estimatedCost, previous?.estimatedCost), recentDays.map { $0?.cost }, scale: scale,
-                 short: abbreviated(current?.estimatedCost).map { "$" + $0 })
+                 short: current?.estimatedCost.flatMap { DashboardLayout.abbreviated($0, asCallCost: true) })
         }
     }
 
@@ -220,6 +220,9 @@ struct Summary: View {
     private func fittingNumber(_ value: String, short: String?) -> some View {
         ViewThatFits(in: .horizontal) {
             numericText(value).fixedSize(horizontal: true, vertical: false)
+            if let short {
+                numericText(short).fixedSize(horizontal: true, vertical: false)
+            }
             numericText(short ?? value).minimumScaleFactor(0.6)
         }.lineLimit(1).accessibilityLabel(Text(value))
     }
@@ -229,7 +232,7 @@ struct Summary: View {
     }
 
     private func abbreviated(_ value: Double?) -> String? {
-        value.flatMap(DashboardLayout.abbreviated)
+        value.flatMap { DashboardLayout.abbreviated($0) }
     }
 
     private func badge(_ icon: String, _ tint: Color, _ size: CGFloat) -> some View {

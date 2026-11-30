@@ -3,6 +3,13 @@ import Foundation
 @main
 struct DashboardLayoutTests {
     static func main() {
+        precondition(DashboardLayout.callCost(12.3456) == "$12.35")
+        precondition(DashboardLayout.callCost(1.2) == "$1.20")
+        precondition(DashboardLayout.callCost(0) == "$0.00")
+        precondition(DashboardLayout.callCost(0.001) == "$0.00")
+        precondition(DashboardLayout.callCost(nil) == "—")
+        precondition(DashboardLayout.abbreviated(1_234, asCallCost: true) == "$1.23K")
+        precondition(DashboardLayout.abbreviated(999_999, asCallCost: true) == "$1.00M")
         precondition(DashboardLayout.latency(100) == "100ms")
         precondition(DashboardLayout.latency(1000) == "1000ms")
         precondition(DashboardLayout.latency(1234) == "1.23s")
