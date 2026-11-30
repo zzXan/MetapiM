@@ -1,6 +1,21 @@
 import Foundation
 
 struct Snapshot: Codable {
+    struct DailySummary: Codable, Sendable {
+        let totalCount: Int?
+        let successCount: Int?
+        let failedCount: Int?
+        let totalCost: Double?
+
+        var requests: Int? { totalCount.flatMap { $0 >= 0 ? $0 : nil } }
+        var failures: Int? { failedCount.flatMap { $0 >= 0 && $0 <= (requests ?? Int.max) ? $0 : nil } }
+        var cost: Double? { totalCost.flatMap { $0.isFinite ? $0 : nil } }
+        var successRate: Double? {
+            guard let requests, let successCount, requests > 0, (0...requests).contains(successCount) else { return nil }
+            return Double(successCount) / Double(requests)
+        }
+    }
+
     struct SiteBalance: Codable {
         let id: Int
         let name: String
@@ -38,6 +53,13 @@ struct Snapshot: Codable {
         let cacheSeries: [Double?]
         var estimatedCost: Double?
         let costSeries: [Double?]?
+        var dailySummary: DailySummary? = nil
+
+        var successRate: Double? {
+            if let dailySummary, dailySummary.requests != nil { return dailySummary.successRate }
+            guard requests > 0, let failures, (0...requests).contains(failures) else { return nil }
+            return Double(requests - failures) / Double(requests)
+        }
 
         static func countOnly(_ count: Int) -> Period {
             Period(requests: count, failures: nil, cacheRate: nil, averageLatency: nil,
@@ -128,10 +150,12 @@ struct Snapshot: Codable {
     let walletHistory: [BalancePoint]?
     let siteBalances: [SiteBalance]?
     var dayStart: Date? = nil
+    var week: [DailySummary?]? = nil
 
     static func dayCalendar(in timeZone: TimeZone) -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
+        calendar.firstWeekday = 2
         return calendar
     }
 

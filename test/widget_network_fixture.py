@@ -51,16 +51,18 @@ class Handler(BaseHTTPRequestHandler):
             start = datetime.fromisoformat(query['from'][0])
             end = datetime.fromisoformat(query['to'][0])
             meta = query['view'] == ['meta']
-            if start.hour != 16 or end.hour != 11 or end - start != timedelta(hours=19) or (not meta and query.get('limit') != ['100']):
+            historical = meta and start.day in range(22, 26) and end - start == timedelta(days=1) and start.hour == 16
+            if not historical and (start.hour != 16 or end.hour != 11 or end - start != timedelta(hours=19) or (not meta and query.get('limit') != ['100'])):
                 violations.append('invalid time window or page size')
                 self.send_error(400)
                 return
             if meta:
-                if mode == 'legacy' or (mode == 'previous-failed' and end.day == 26):
+                if mode == 'legacy' or (mode == 'previous-failed' and end.day == 26) or (historical and start.day == 24):
                     self.send_error(404)
                     return
                 cost = 0.5 if end.day == 26 else (0 if mode == 'zero-cost' else 1.234567)
-                payload = {'summary': {'totalCost': cost}}
+                total, success = ((0, 0) if start.day == 23 else (100, 90)) if historical else ((1, 1) if end.day == 26 else (2800, 2660))
+                payload = {'summary': {'totalCost': 0 if total == 0 else cost, 'totalCount': total, 'successCount': success, 'failedCount': total - success}}
             elif end.day == 26:
                 if mode == 'previous-failed':
                     self.send_error(503)

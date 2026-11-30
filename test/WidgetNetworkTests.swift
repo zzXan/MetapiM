@@ -13,6 +13,10 @@ struct WidgetNetworkTests {
         let full = try await fetch("full")
         precondition(full.walletBalance == 128.5)
         precondition(full.current?.requests == 2751 && full.current?.failures == 23)
+        precondition(full.current?.successRate == 0.95)
+        precondition(full.week?.map { $0?.requests } == [100, 0, nil, 100, 2800, nil, nil])
+        precondition(full.week?[0]?.successRate == 0.9 && full.week?[1]?.successRate == nil)
+        precondition(full.week?[4]?.cost == 1.234567)
         precondition(full.current?.estimatedCost == 1.234567 && full.previous?.estimatedCost == 0.5)
         precondition(full.current?.requestSeries.reduce(0, +) == 2751)
         precondition(full.current?.requestSeries.count == 19 && full.current?.requestSeries.last == 2750)
@@ -21,6 +25,7 @@ struct WidgetNetworkTests {
         precondition(full.siteBalances?.map(\.totalBalance) == [8.25, 0, -0.5, nil])
         let cached = try JSONEncoder().encode(full)
         let restored = try JSONDecoder().decode(Snapshot.self, from: cached)
+        precondition(restored.week?.count == 7 && restored.week?[4]?.requests == 2800)
         let localZone = TimeZone(secondsFromGMT: 8 * 3600)!
         precondition(restored.isToday(at: now, timeZone: localZone))
         precondition(!restored.isToday(at: Snapshot.parseDate("2026-11-27T16:00:00Z")!, timeZone: localZone))

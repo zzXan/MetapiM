@@ -15,6 +15,12 @@ struct DashboardLayout {
     var footerSideInset: CGFloat { compact ? 6 : 4 }
     var balanceRows: Int { panels < 36 ? 1 : (panels < 42 ? 2 : (compact ? 3 : 4)) }
 
+    static func latency(_ milliseconds: Double?) -> String {
+        guard let milliseconds, milliseconds.isFinite, milliseconds >= 0 else { return "—" }
+        if milliseconds <= 1_000 { return String(format: "%.0fms", milliseconds) }
+        return (milliseconds / 1_000).formatted(.number.grouping(.never).precision(.fractionLength(0...2))) + "s"
+    }
+
     static func abbreviated(_ value: Double) -> String? {
         guard value.isFinite, abs(value) >= 1_000 else { return nil }
         let units = ["K", "M", "B", "T"]

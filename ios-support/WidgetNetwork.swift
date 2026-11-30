@@ -15,8 +15,7 @@ enum WidgetNetwork {
     private struct Dashboard: Decodable { let totalBalance: Double }
     private struct LogPage: Decodable { let total: Int; let items: [Snapshot.Log] }
     private struct LogMeta: Decodable {
-        struct Summary: Decodable { let totalCost: Double? }
-        let summary: Summary?
+        let summary: Snapshot.DailySummary?
     }
 
     static func fetch(_ credentials: WidgetSession, now: Date = .now,
@@ -55,18 +54,31 @@ enum WidgetNetwork {
         async let dashboard = get("api/stats/dashboard", query: [.init(name: "view", value: "summary")])
         async let sites = get("api/sites")
 
-        @Sendable func totalCost(_ from: Date, _ to: Date) async -> Double? {
-            guard from < to else { return 0 }
+        @Sendable func dailySummary(_ from: Date, _ to: Date) async -> Snapshot.DailySummary? {
+            guard from < to else { return .init(totalCount: 0, successCount: 0, failedCount: 0, totalCost: 0) }
             let dateFormatter = ISO8601DateFormatter()
             let query: [URLQueryItem] = [
                 .init(name: "view", value: "meta"),
                 .init(name: "from", value: dateFormatter.string(from: from)),
                 .init(name: "to", value: dateFormatter.string(from: to)),
             ]
-            guard let data = try? await get("api/stats/proxy-logs", query: query),
-                  let cost = (try? JSONDecoder().decode(LogMeta.self, from: data))?.summary?.totalCost,
-                  cost.isFinite else { return nil }
-            return cost
+            guard let data = try? await get("api/stats/proxy-logs", query: query) else { return nil }
+            return (try? JSONDecoder().decode(LogMeta.self, from: data))?.summary
+        }
+
+        let weekStart = calendar.dateInterval(of: .weekOfYear, for: start)?.start ?? start
+        let todayIndex = calendar.dateComponents([.day], from: weekStart, to: start).day ?? 0
+        @Sendable func earlierWeek() async -> [Snapshot.DailySummary?] {
+            await withTaskGroup(of: (Int, Snapshot.DailySummary?).self) { group in
+                for index in 0..<min(7, max(0, todayIndex)) {
+                    guard let from = calendar.date(byAdding: .day, value: index, to: weekStart),
+                          let to = calendar.date(byAdding: .day, value: index + 1, to: weekStart) else { continue }
+                    group.addTask { (index, await dailySummary(from, to)) }
+                }
+                var points = [Snapshot.DailySummary?](repeating: nil, count: 7)
+                for await (index, point) in group { points[index] = point }
+                return points
+            }
         }
 
         // Read a bounded number of pages. Never present a partial page as a total.
@@ -103,20 +115,34 @@ enum WidgetNetwork {
             }
             return nil
         }
-        async let todayCost = totalCost(start, end)
-        async let yesterdayCost = totalCost(earlier, priorEnd)
+        async let todaySummary = dailySummary(start, end)
+        async let yesterdaySummary = dailySummary(earlier, priorEnd)
+        async let history = earlierWeek()
         var current = try await period(start, end)
         var previous = try? await period(earlier, priorEnd)
         // The server summary covers the entire window independently of log pagination.
-        if let cost = await todayCost { current?.estimatedCost = cost }
-        if let cost = await yesterdayCost { previous?.estimatedCost = cost }
+        let today = await todaySummary
+        let yesterday = await yesterdaySummary
+        current?.dailySummary = today
+        previous?.dailySummary = yesterday
+        if let cost = today?.cost { current?.estimatedCost = cost }
+        if let cost = yesterday?.cost { previous?.estimatedCost = cost }
+        var week = await history
+        if week.indices.contains(todayIndex) {
+            week[todayIndex] = current.map { period in
+                let successCount = today?.successRate != nil ? today?.successCount : nil
+                return .init(totalCount: today?.requests ?? period.requests,
+                             successCount: successCount ?? (today?.requests == nil ? period.failures.map { period.requests - $0 } : nil),
+                             failedCount: today?.failures ?? period.failures, totalCost: period.estimatedCost)
+            }
+        }
         let balance = try JSONDecoder().decode(Dashboard.self, from: await dashboard).totalBalance
         let siteBalances = (try? JSONDecoder().decode([Snapshot.SiteBalance].self, from: await sites))
             .map(Snapshot.SiteBalance.top)
         return Snapshot(generatedAt: formatter.string(from: end), walletBalance: balance,
                         current: current, previous: previous,
                         historyLimited: current?.requestSeries.isEmpty ?? true, walletHistory: nil,
-                        siteBalances: siteBalances, dayStart: start)
+                        siteBalances: siteBalances, dayStart: start, week: week)
     }
 
     @MainActor static func refresh(group: String) async throws {
@@ -134,7 +160,7 @@ enum WidgetNetwork {
         let saved = Snapshot(generatedAt: snapshot.generatedAt, walletBalance: snapshot.walletBalance,
                              current: snapshot.current, previous: snapshot.previous,
                              historyLimited: snapshot.historyLimited, walletHistory: history,
-                             siteBalances: snapshot.siteBalances, dayStart: snapshot.dayStart)
+                             siteBalances: snapshot.siteBalances, dayStart: snapshot.dayStart, week: snapshot.week)
         let data = try JSONEncoder().encode(saved)
         defaults.set(String(decoding: data, as: UTF8.self), forKey: "metapim.snapshot")
     }

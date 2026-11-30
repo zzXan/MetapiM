@@ -3,6 +3,10 @@ import Foundation
 @main
 struct DashboardLayoutTests {
     static func main() {
+        precondition(DashboardLayout.latency(100) == "100ms")
+        precondition(DashboardLayout.latency(1000) == "1000ms")
+        precondition(DashboardLayout.latency(1234) == "1.23s")
+        precondition(DashboardLayout.latency(nil) == "—")
         for height in [CGFloat(141), 148, 155, 170, 175] {
             let layout = DashboardLayout(height: height, compact: true, hasNote: false)
             precondition(abs((layout.top + layout.header + layout.gap) / height - 0.179) < 0.002)
