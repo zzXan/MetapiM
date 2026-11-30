@@ -3,11 +3,6 @@ import Foundation
 @main
 struct DashboardLayoutTests {
     static func main() {
-        precondition(DashboardLayout.relativeChange(125, 100) == "↑ +25.0%")
-        precondition(DashboardLayout.relativeChange(0, 100) == "↓ -100.0%")
-        precondition(DashboardLayout.relativeChange(0, 0) == "0%")
-        precondition(DashboardLayout.relativeChange(125, 0) == "同期为零")
-        precondition(DashboardLayout.relativeChange(125, nil) == "无同期数据")
         for height in [CGFloat(141), 148, 155, 170, 175] {
             let layout = DashboardLayout(height: height, compact: true, hasNote: false)
             precondition(abs((layout.top + layout.header + layout.gap) / height - 0.179) < 0.002)

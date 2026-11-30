@@ -15,16 +15,6 @@ struct DashboardLayout {
     var footerSideInset: CGFloat { compact ? 6 : 4 }
     var balanceRows: Int { panels < 36 ? 1 : (panels < 42 ? 2 : (compact ? 3 : 4)) }
 
-    static func relativeChange(_ current: Double?, _ baseline: Double?) -> String {
-        guard let current, current.isFinite else { return "—" }
-        guard let baseline, baseline.isFinite, baseline >= 0 else { return "无同期数据" }
-        if baseline == 0 { return current == 0 ? "0%" : "同期为零" }
-        let percent = (current - baseline) / baseline * 100
-        guard percent.isFinite else { return "—" }
-        if abs(percent) < 0.05 { return "0%" }
-        return (percent > 0 ? "↑ " : "↓ ") + String(format: "%+.1f", percent) + "%"
-    }
-
     static func abbreviated(_ value: Double) -> String? {
         guard value.isFinite, abs(value) >= 1_000 else { return nil }
         let units = ["K", "M", "B", "T"]
