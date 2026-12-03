@@ -20,6 +20,24 @@ struct DashboardLayout {
         return String(format: "$%.2f", dollars)
     }
 
+    static func relativeChange(_ current: Double?, _ previous: Double?) -> String {
+        guard let current, let previous, current.isFinite, previous.isFinite,
+              current >= 0, previous >= 0 else { return "—" }
+        let scale = max(current, previous)
+        guard scale > 0 else { return "0%" }
+        return signedChange((current - previous) / scale * 100, unit: "%")
+    }
+
+    static func rateChange(_ current: Double?, _ previous: Double?) -> String {
+        guard let current, let previous, (0...1).contains(current), (0...1).contains(previous) else { return "—" }
+        return signedChange((current - previous) * 100, unit: "pp")
+    }
+
+    private static func signedChange(_ value: Double, unit: String) -> String {
+        if abs(value) < 0.05 { return "0" + unit }
+        return (value > 0 ? "↑ " : "↓ ") + String(format: "%+.1f", value) + unit
+    }
+
     static func latency(_ milliseconds: Double?) -> String {
         guard let milliseconds, milliseconds.isFinite, milliseconds >= 0 else { return "—" }
         if milliseconds <= 1_000 { return String(format: "%.0fms", milliseconds) }

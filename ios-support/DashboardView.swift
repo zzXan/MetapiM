@@ -267,16 +267,10 @@ struct Summary: View {
         return formatter.string(from: date)
     }
     private func delta(_ value: Double?, _ previous: Double?) -> String {
-        guard let value, let previous, previous > 0 else { return "—" }
-        return change((value - previous) / previous * 100, unit: "%")
+        DashboardLayout.relativeChange(value, previous)
     }
     private func rateDelta(_ value: Double?, _ previous: Double?) -> String {
-        guard let value, let previous else { return "—" }
-        return change((value - previous) * 100, unit: "pp")
-    }
-    private func change(_ value: Double, unit: String) -> String {
-        if abs(value) < 0.05 { return "0" + unit }
-        return (value > 0 ? "↑ " : "↓ ") + String(format: "%+.1f", value) + unit
+        DashboardLayout.rateChange(value, previous)
     }
 
     private func graph(_ values: [Double?], _ tint: Color, grid: Bool, ceiling: Double? = nil) -> some View {

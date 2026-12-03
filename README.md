@@ -14,6 +14,8 @@ Activity aggregates grouped proxy logs from local midnight to the snapshot time.
 
 The four cards use today's server log summary and compare with yesterday at the same local time. Their sparklines show the last seven calendar days in the device time zone (six complete days plus today so far), oldest first, leaving missing days blank. The summary counts log attempts; the main hourly chart keeps using the grouped request list. Success rate is successful logs divided by total logs and is unavailable when there are no logs; its change is in percentage points. The chart retains only the latest hourly marker. Footer comparisons are on the third row; latency above 1000 milliseconds is shown in seconds.
 
+For counts, costs, latency and tokens, widget comparisons show the normalized difference `(today − yesterday) / max(today, yesterday) × 100%` over matching local clock windows, not conventional growth relative to yesterday. Swapping the periods reverses the sign without changing the magnitude. Results range from −100% to +100%; two known zeros show `0%` and missing data shows `—`.
+
 The relay-site balance panel reads each site's `name` and `totalBalance` from `/api/sites`, matching the web Sites page. It shows up to three sites on medium widgets and four on large widgets, sorted by balance. Bars compare positive balances with the highest displayed balance; the amounts are not call percentages. Missing balances show a dash. The server is not modified.
 
 Widget snapshots refresh on initial connection, on manual refresh, and independently through the WidgetKit timeline. The widget also has its own refresh button. Failed refreshes retain the last successful snapshot. iOS controls the actual timeline refresh schedule.
